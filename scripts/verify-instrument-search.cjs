@@ -46,11 +46,12 @@ const { IndexWidgetService } = runtime('./dist/src/telegram/index-widget.service
   const index = new IndexWidgetService({}, {}, posts, {}, new MoexMarketService(config), bank);
   await index.show(ctx, 'moex');
   const table = replies.at(-1);
-  const lines = /<pre>([\s\S]*?)<\/pre>/.exec(table.text)[1].split('\n');
-  assert.equal(new Set(lines.map(line => line.indexOf('%'))).size, 1);
+  const lines = table.text.split('\n').map(line => line.replace(/<\/?(?:b|code)>/g, '').replace(/\u00a0/g, ' '));
+  assert.equal(new Set(lines.slice(1).map(line => line.indexOf('%'))).size, 1);
   const buttons = table.keyboard.inline_keyboard.flat().filter(button => button.callback_data.startsWith('quote:'));
   assert.equal(buttons.length, 10);
-  assert(table.text.includes('Котировки: Т-Банк'));
+  assert(table.text.includes('<b>Акция</b>'));
+  assert(!table.text.includes('<pre>'));
   assert(!table.text.includes('задержка'));
   charts.warm = () => {}; // Avoid fetching five unrelated timeframes in the probe.
   await telegram.pickInstrument({ ...ctx, message: undefined, callbackQuery: {

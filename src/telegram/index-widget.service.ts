@@ -213,24 +213,7 @@ export class IndexWidgetService implements OnModuleInit, OnModuleDestroy {
           : null;
       return [ticker, price, this.formatPercent(change)];
     });
-    const tickerWidth = Math.max(5, ...values.map((row) => row[0].length)) + 2;
-    const priceWidth = Math.max(6, ...values.map((row) => row[1].length));
-    const percentWidth = Math.max(5, ...values.map((row) => row[2].length));
-    const table = [['Акция', 'Цена ₽', 'День%'], ...values]
-      .map(
-        (row) =>
-          row[0].padEnd(tickerWidth) +
-          row[1].padStart(priceWidth) +
-          '  ' +
-          row[2].padStart(percentWidth),
-      )
-      .join('\n');
-    return [
-      values.length
-        ? `<pre>${this.escapeHtml(table)}</pre>`
-        : 'Данные пока недоступны.',
-      'Котировки: Т-Банк',
-    ].join('\n');
+    return this.quoteTable(['Акция', 'Цена ₽', 'День%'], values);
   }
 
   private formatPercent(value: number | null): string {
@@ -244,6 +227,85 @@ export class IndexWidgetService implements OnModuleInit, OnModuleDestroy {
       /[&<>]/g,
       (char) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' }[char]),
     );
+  }
+
+  private headerAdvance(label: string): number {
+    // Relative advances of Desktop's bold labels in monospace-cell units.
+    // Counting characters alone shifts Cyrillic headings by almost two cells.
+    return (
+      {
+        Coin: 3.864,
+        Price: 4.222,
+        '24h%': 4.765,
+        Акция: 5.655,
+        'Цена ₽': 6.155,
+        'День%': 6.1,
+      }[label] ?? label.length
+    );
+  }
+
+  private boldHeader(labels: string[], starts: number[]): string {
+    const hairAdvance = 0.22735;
+    let cursor = 0;
+    return labels
+      .map((label, index) => {
+        const gap = Math.max(0, starts[index] - cursor);
+        let cells = Math.floor(gap);
+        let hairs = Math.round((gap - cells) / hairAdvance);
+        if (
+          Math.abs(cells + 1 - gap) <
+          Math.abs(cells + hairs * hairAdvance - gap)
+        ) {
+          cells++;
+          hairs = 0;
+        }
+        const spacing =
+          (cells ? `<code>${'\u00a0'.repeat(cells)}</code>` : '') +
+          '\u200a'.repeat(hairs);
+        cursor += cells + hairs * hairAdvance + this.headerAdvance(label);
+        return spacing + `<b>${this.escapeHtml(label)}</b>`;
+      })
+      .join('');
+  }
+
+  private quoteTable(labels: string[], rows: string[][]): string {
+    if (!rows.length) return 'Данные пока недоступны.';
+    const tickerWidth = Math.max(6, ...rows.map((row) => row[0].length + 1));
+    const occupiedPrice = Math.max(
+      labels[1].length,
+      ...rows.map((row) => row[1].length),
+    );
+    const occupiedChange = Math.max(
+      labels[2].length,
+      ...rows.map((row) => row[2].length),
+    );
+    const priceWidth = Math.max(12, occupiedPrice);
+    const changeWidth = Math.max(7, occupiedChange);
+    const header = this.boldHeader(labels, [
+      0,
+      tickerWidth +
+        priceWidth -
+        occupiedPrice / 2 -
+        this.headerAdvance(labels[1]) / 2,
+      tickerWidth +
+        priceWidth +
+        2 +
+        changeWidth -
+        occupiedChange / 2 -
+        this.headerAdvance(labels[2]) / 2,
+    ]);
+    return [
+      header,
+      ...rows.map(
+        (row) =>
+          `<code>${this.escapeHtml(
+            row[0].padEnd(tickerWidth) +
+              row[1].padStart(priceWidth) +
+              '  ' +
+              row[2].padStart(changeWidth),
+          )}</code>`,
+      ),
+    ].join('\n');
   }
 
   private async fetchText(): Promise<string> {
@@ -279,20 +341,7 @@ export class IndexWidgetService implements OnModuleInit, OnModuleDestroy {
         : '—';
       rows.push([symbol, `$${price}`, change]);
     }
-    if (!rows.length) return 'Данные пока недоступны.';
-    const coinWidth = Math.max(4, ...rows.map((row) => row[0].length)) + 1;
-    const priceWidth = Math.max(5, ...rows.map((row) => row[1].length)) + 1;
-    const changeWidth = Math.max(4, ...rows.map((row) => row[2].length));
-    return [['Coin', 'Price', '24h%'], ...rows]
-      .map(
-        (row) =>
-          `<code>${this.escapeHtml(
-            row[0].padEnd(coinWidth) +
-              row[1].padEnd(priceWidth) +
-              row[2].padStart(changeWidth),
-          )}</code>`,
-      )
-      .join('\n');
+    return this.quoteTable(['Coin', 'Price', '24h%'], rows);
   }
 
   private formatPrice(price: number): string {

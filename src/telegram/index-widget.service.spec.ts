@@ -1,6 +1,12 @@
 import { IndexWidgetService } from './index-widget.service';
 
 describe('IndexWidgetService', () => {
+  const plainRows = (text: string) =>
+    text
+      .split('\n')
+      .map((line) =>
+        line.replace(/<\/?(?:b|code)>/g, '').replace(/\u00a0/g, ' '),
+      );
   function setup() {
     const state = {
       messageId: 50,
@@ -119,10 +125,10 @@ describe('IndexWidgetService', () => {
     const { service, posts, bybit, ctx } = setup();
     await service.show(ctx);
     const text = posts.text.mock.calls[0][1];
-    expect(text).toMatch(/^<code>Coin +Price +24h%<\/code>\n/);
-    const columns = text
-      .split('\n')
-      .map((line) => /<code>(.*?)<\/code>/.exec(line)[1]);
+    expect(text).toMatch(/^<b>Coin<\/b>/);
+    expect(text).toContain('<b>Price</b>');
+    expect(text).toContain('<b>24h%</b>');
+    const columns = plainRows(text).slice(1);
     expect(new Set(columns.map((line) => line.indexOf('%'))).size).toBe(1);
     expect(text).toMatch(/<code>BTC +\$123\.45 +\+2\.50%<\/code>/);
     expect(text).toMatch(/<code>USDT +\$1\.00 +0\.00%<\/code>/);
@@ -262,11 +268,13 @@ describe('IndexWidgetService', () => {
     const { service, posts, bybit, moex, state, ctx } = setup();
     await service.show(ctx, 'moex');
     let text = posts.text.mock.calls[0][1];
-    expect(text).toMatch(/^<pre>Акция +Цена ₽ +День%\n/);
+    expect(text).toMatch(/^<b>Акция<\/b>/);
+    expect(text).toContain('<b>Цена ₽</b>');
+    expect(text).toContain('<b>День%</b>');
     expect(text.indexOf('SBER')).toBeLessThan(text.indexOf('GAZP'));
     expect(text).toMatch(/SBER +321\.00 +\+2\.00%/);
-    expect(text).toContain('Котировки: Т-Банк');
-    const lines = /<pre>([\s\S]*?)<\/pre>/.exec(text)[1].split('\n');
+    expect(text).not.toMatch(/<pre>|Котировки:/);
+    const lines = plainRows(text).slice(1);
     expect(new Set(lines.map((line) => line.indexOf('%'))).size).toBe(1);
     const buttons = posts.text.mock.calls[0][2].reply_markup.inline_keyboard;
     expect(buttons[0]).toEqual([
@@ -300,7 +308,7 @@ describe('IndexWidgetService', () => {
     await service.show(ctx);
     expect(posts.text).toHaveBeenLastCalledWith(
       ctx,
-      expect.stringMatching(/^<code>Coin +Price +24h%<\/code>/),
+      expect.stringMatching(/^<b>Coin<\/b>/),
       expect.objectContaining({ __indexKind: 'crypto' }),
     );
     expect(posts.removeCommand).toHaveBeenCalledTimes(2);
@@ -365,9 +373,7 @@ describe('IndexWidgetService', () => {
     rejectOlder(new Error('older MOEX request failed'));
     await expect(older).resolves.toBeUndefined();
     expect(posts.text).toHaveBeenCalledTimes(1);
-    expect(posts.text.mock.calls[0][1]).toMatch(
-      /^<code>Coin +Price +24h%<\/code>/,
-    );
+    expect(posts.text.mock.calls[0][1]).toMatch(/^<b>Coin<\/b>/);
     expect(posts.removeCommand).toHaveBeenCalledTimes(2);
   });
 

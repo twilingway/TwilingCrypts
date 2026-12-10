@@ -16,10 +16,6 @@ export const BOT_COMMANDS = [
   { command: 'moex', description: 'Топ-10 акций РФ' },
   { command: 'chart', description: 'График по тикеру' },
   { command: 'search', description: 'Найти инструмент по названию' },
-  { command: 'btc', description: 'Bitcoin · Bybit' },
-  { command: 'eth', description: 'Ethereum · Bybit' },
-  { command: 'sber', description: 'Сбербанк' },
-  { command: 'gazp', description: 'Газпром' },
 ];
 
 @Update()

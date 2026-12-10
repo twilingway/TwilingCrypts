@@ -3,7 +3,11 @@ import type { IndexKind } from './bot-posts.service';
 export function indexKeyboard(paused: boolean, kind: IndexKind, text = '') {
   const rows: Array<Array<{ text: string; callback_data: string }>> = [];
   if (kind === 'moex') {
-    const table = /<pre>([\s\S]*?)<\/pre>/.exec(text)?.[1] || '';
+    const table =
+      /<pre>([\s\S]*?)<\/pre>/.exec(text)?.[1] ||
+      [...text.matchAll(/<code>([^<]*)<\/code>/g)]
+        .map((match) => match[1])
+        .join('\n');
     const tickers = [
       ...new Set(
         table
