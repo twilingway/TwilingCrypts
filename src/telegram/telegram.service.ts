@@ -1,13 +1,14 @@
-import { Logger } from '@nestjs/common';
+import { Logger, Optional } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { Ctx, Message, On, Start, Update } from 'nestjs-telegraf';
 import { Context } from 'telegraf';
-import { User } from 'node-telegram-bot-api';
 import { TasksService } from '../tasks/tasks.service';
 import { ChartTelegramService } from './chart-telegram.service';
 import { IndexWidgetService } from './index-widget.service';
 import { BotPostsService } from './bot-posts.service';
 import { validInstrumentQuery } from '../market/instrument-search';
+import { AdminStatsService } from './admin-stats.service';
+import type { UsagePeriod } from './usage-stats.service';
 
 export const BOT_COMMANDS = [
   { command: 'start', description: 'Открыть бота' },
@@ -21,8 +22,6 @@ export const BOT_COMMANDS = [
 @Update()
 export class TelegramService {
   private readonly logger = new Logger(TelegramService.name);
-  private readonly users = new Set<number>();
-  private requests = 0;
 
   constructor(
     private readonly config: ConfigService,
@@ -30,21 +29,12 @@ export class TelegramService {
     private readonly charts: ChartTelegramService,
     private readonly indexes: IndexWidgetService,
     private readonly posts: BotPostsService,
+    @Optional() private readonly adminStats?: AdminStatsService,
   ) {}
-
-  async updateStatus(user?: User) {
-    if (user) {
-      if (this.users.size >= 10000)
-        this.users.delete(this.users.values().next().value);
-      this.users.add(user.id);
-    }
-    this.requests++;
-  }
 
   @Start()
   async startCommand(@Ctx() ctx: Context) {
     const incoming = ctx.message ?? ctx.channelPost;
-    await this.updateStatus(ctx.from);
     const message = await ctx.reply(
       'TwilingCrypts\n\n!BTC — Bybit spot\n!BTCUSDT.P — бессрочный контракт\n!SBER — Московская биржа\n\n/index — топ-10 криптовалют\n/moex — топ-10 акций РФ\n/chart — выбрать инструмент\n/search ВТБ — поиск по названию',
     );
@@ -73,6 +63,13 @@ export class TelegramService {
       .trim()
       .toLowerCase()
       .replace(/@twilingcrypts_bot(?=\s|$)/, '');
+    const stats = /^\/(?:stats|statusinfo)(?:\s+(hour|day|week|month))?$/.exec(
+      command,
+    );
+    if (stats) {
+      await this.adminStats?.show(ctx, (stats[1] as UsagePeriod) || 'day');
+      return;
+    }
     const shortcut = /^\/(btc|eth|sber|gazp)$/.exec(command);
     if (shortcut) {
       await this.charts.show(ctx, `!${shortcut[1].toUpperCase()}`);
@@ -130,14 +127,12 @@ export class TelegramService {
       return;
     }
     if (command.startsWith('!')) {
-      await this.updateStatus(ctx.from);
       await this.charts.show(ctx, text);
       return;
     }
     if (command === '/index' || command === '/moex') {
       try {
         await this.indexes.show(ctx, command === '/moex' ? 'moex' : 'crypto');
-        await this.updateStatus(ctx.from);
       } catch {
         this.logger.warn('Index request failed');
         await ctx.reply(
@@ -157,13 +152,6 @@ export class TelegramService {
           ? incoming.message_thread_id
           : undefined,
       );
-    }
-    if (command === '/statusinfo')
-      await ctx.reply(`Users: ${this.users.size}\nRequests: ${this.requests}`);
-    if (command === '/clearstatus') {
-      this.users.clear();
-      this.requests = 0;
-      await ctx.reply('Статус очищен');
     }
   }
 }

@@ -13,6 +13,8 @@ import { BotPostsService } from './bot-posts.service';
 import { IndexWidgetService } from './index-widget.service';
 import { ChartRefreshService } from './chart-refresh.service';
 import { MoexMarketService } from '../market/moex-market.service';
+import { UsageStatsService } from './usage-stats.service';
+import { AdminStatsService } from './admin-stats.service';
 
 @Module({
   imports: [TelegrafModule.forRootAsync(options()), TasksModule],
@@ -27,6 +29,8 @@ import { MoexMarketService } from '../market/moex-market.service';
     IndexWidgetService,
     ChartRefreshService,
     MoexMarketService,
+    UsageStatsService,
+    AdminStatsService,
   ],
   exports: [ChartService, BotPostsService],
 })

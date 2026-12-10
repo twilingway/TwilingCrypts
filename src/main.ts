@@ -5,6 +5,7 @@ import { ConfigService } from '@nestjs/config';
 import { Logger } from '@nestjs/common';
 import { Telegraf } from 'telegraf';
 import { BOT_COMMANDS } from './telegram/telegram.service';
+import { AdminStatsService } from './telegram/admin-stats.service';
 
 async function bootstrap() {
   const app = await NestFactory.create(AppModule);
@@ -46,6 +47,7 @@ async function bootstrap() {
   try {
     await bot.telegram.setMyCommands(BOT_COMMANDS);
     await bot.telegram.setChatMenuButton({ menuButton: { type: 'commands' } });
+    await app.get(AdminStatsService).registerMenu(BOT_COMMANDS);
   } catch {
     Logger.warn(
       'Telegram command menu could not be refreshed yet',

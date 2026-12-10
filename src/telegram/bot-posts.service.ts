@@ -131,6 +131,56 @@ export class BotPostsService {
       : {};
   }
 
+  trackedChats(): Array<{
+    chatId: number;
+    activeCharts: number;
+    pausedCharts: number;
+    activeIndexes: number;
+    pausedIndexes: number;
+    instruments: string[];
+  }> {
+    const grouped = new Map<
+      number,
+      {
+        chatId: number;
+        activeCharts: number;
+        pausedCharts: number;
+        activeIndexes: number;
+        pausedIndexes: number;
+        instruments: string[];
+      }
+    >();
+    for (const row of this.chats.values()) {
+      if (!row.index && !row.chart) continue;
+      let group = grouped.get(row.chatId);
+      if (!group) {
+        group = {
+          chatId: row.chatId,
+          activeCharts: 0,
+          pausedCharts: 0,
+          activeIndexes: 0,
+          pausedIndexes: 0,
+          instruments: [],
+        };
+        grouped.set(row.chatId, group);
+      }
+      if (row.index)
+        group[row.index.paused ? 'pausedIndexes' : 'activeIndexes']++;
+      if (row.chart) {
+        group[row.chart.paused ? 'pausedCharts' : 'activeCharts']++;
+        if (row.chart.instrument) {
+          const item = row.chart.instrument;
+          const ticker =
+            item.ticker +
+            (item.provider === 'bybit' && item.market !== 'spot' ? '.P' : '');
+          if (!group.instruments.includes(ticker))
+            group.instruments.push(ticker);
+        }
+      }
+    }
+    return [...grouped.values()];
+  }
+
   activeIndexes(): Array<{
     chatId: number;
     threadId?: number;
