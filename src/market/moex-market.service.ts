@@ -16,14 +16,6 @@ export interface MoexShare {
   capitalization: number;
   time: string;
 }
-export interface MoexIndex {
-  ticker: 'IMOEX';
-  name: string;
-  price: number;
-  changePercent: number | null;
-  time: string;
-  delayed: boolean;
-}
 type Snapshot<T> = { value?: T; expires: number; pending?: Promise<T> };
 
 function number(value: unknown): number | null {
@@ -79,7 +71,6 @@ function percent(price: number | null, previous: unknown): number | null {
 export class MoexMarketService {
   private readonly httpsAgent?: Agent;
   private readonly top: Snapshot<MoexShare[]> = { expires: 0 };
-  private readonly index: Snapshot<MoexIndex> = { expires: 0 };
 
   constructor(config: ConfigService) {
     const caFile =
@@ -165,36 +156,6 @@ export class MoexMarketService {
             a.ticker.localeCompare(b.ticker),
         )
         .slice(0, 10);
-    });
-  }
-
-  async getIndex(): Promise<MoexIndex> {
-    return this.cached(this.index, async () => {
-      const payload = await this.request('index/securities/IMOEX.json');
-      const securities = table(payload, 'securities', ['SECID']);
-      const quotes = table(payload, 'marketdata', ['SECID']);
-      const security = securities.find((row) => row.SECID === 'IMOEX');
-      const quote = quotes.find(
-        (row) =>
-          row.SECID === 'IMOEX' &&
-          (!security?.BOARDID || row.BOARDID === security.BOARDID),
-      );
-      const price = quote && positive(quote.CURRENTVALUE, quote.LASTVALUE);
-      if (!security || !quote || price == null)
-        throw new Error('ISS returned no valid index');
-      return {
-        ticker: 'IMOEX',
-        name:
-          text(security.NAME) || text(security.SHORTNAME) || 'Индекс МосБиржи',
-        price,
-        changePercent:
-          percent(price, quote.PREV_DAY_CLOSE) ??
-          (positive(quote.CURRENTVALUE) !== null
-            ? number(quote.PREV_DAY_CLOSE_CHANGEPRC)
-            : null),
-        time: time(quote),
-        delayed: true,
-      };
     });
   }
 

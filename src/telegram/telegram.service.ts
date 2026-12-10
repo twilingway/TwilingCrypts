@@ -14,7 +14,6 @@ export const BOT_COMMANDS = [
   { command: 'help', description: 'Котировки и графики' },
   { command: 'index', description: 'Топ-10: живые котировки Bybit' },
   { command: 'moex', description: 'Топ-10 акций РФ' },
-  { command: 'imoex', description: 'Индекс Мосбиржи' },
   { command: 'chart', description: 'График по тикеру' },
   { command: 'search', description: 'Найти инструмент по названию' },
   { command: 'btc', description: 'Bitcoin · Bybit' },
@@ -51,7 +50,7 @@ export class TelegramService {
     const incoming = ctx.message ?? ctx.channelPost;
     await this.updateStatus(ctx.from);
     const message = await ctx.reply(
-      'TwilingCrypts\n\n!BTC — Bybit spot\n!BTCUSDT.P — бессрочный контракт\n!SBER — Московская биржа\n\n/index — топ-10 криптовалют\n/moex — топ-10 акций РФ\n/imoex — индекс Мосбиржи\n/chart — выбрать инструмент\n/search ВТБ — поиск по названию',
+      'TwilingCrypts\n\n!BTC — Bybit spot\n!BTCUSDT.P — бессрочный контракт\n!SBER — Московская биржа\n\n/index — топ-10 криптовалют\n/moex — топ-10 акций РФ\n/chart — выбрать инструмент\n/search ВТБ — поиск по названию',
     );
     await this.posts.markBotPost(
       ctx.chat.id,
@@ -139,16 +138,9 @@ export class TelegramService {
       await this.charts.show(ctx, text);
       return;
     }
-    if (command === '/index' || command === '/moex' || command === '/imoex') {
+    if (command === '/index' || command === '/moex') {
       try {
-        await this.indexes.show(
-          ctx,
-          command === '/moex'
-            ? 'moex'
-            : command === '/imoex'
-            ? 'imoex'
-            : 'crypto',
-        );
+        await this.indexes.show(ctx, command === '/moex' ? 'moex' : 'crypto');
         await this.updateStatus(ctx.from);
       } catch {
         this.logger.warn('Index request failed');
@@ -160,7 +152,7 @@ export class TelegramService {
     }
     if (command === '/help') {
       const message = await ctx.reply(
-        '!BTC — криптовалюта\n!BTCUSDT.P — бессрочный контракт\n!SBER, !GAZP, !ВТБ — российские акции\n/search ВТБ — поиск по названию или тикеру\n\nМожно указать период: !SBER 15m.\nТаймфреймы переключаются кнопками под графиком.\n\n/index — топ-10 криптовалют\n/moex — топ-10 акций РФ\n/imoex — индекс Мосбиржи',
+        '!BTC — криптовалюта\n!BTCUSDT.P — бессрочный контракт\n!SBER, !GAZP, !ВТБ — российские акции\n/search ВТБ — поиск по названию или тикеру\n\nМожно указать период: !SBER 15m.\nТаймфреймы переключаются кнопками под графиком.\n\n/index — топ-10 криптовалют\n/moex — топ-10 акций РФ',
       );
       await this.posts.markBotPost(
         ctx.chat.id,

@@ -8,7 +8,7 @@ import {
   MarketInstrument,
 } from '../charts/chart.types';
 
-export type IndexKind = 'crypto' | 'moex' | 'imoex';
+export type IndexKind = 'crypto' | 'moex';
 export interface ChartPostMeta {
   instrument?: MarketInstrument;
   timeframe?: ChartTimeframe;
@@ -373,10 +373,7 @@ export class BotPostsService {
       __background,
       ...options
     } = extra;
-    const kind: IndexKind =
-      __indexKind === 'moex' || __indexKind === 'imoex'
-        ? __indexKind
-        : 'crypto';
+    const kind: IndexKind = __indexKind === 'moex' ? 'moex' : 'crypto';
     return this.serial(chatId, async () => {
       const isCurrent = () => {
         if (typeof __isCurrent === 'function' && !__isCurrent()) return false;

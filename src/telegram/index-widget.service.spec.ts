@@ -6,7 +6,7 @@ describe('IndexWidgetService', () => {
       messageId: 50,
       paused: false,
       lastText: 'previous quote',
-      kind: 'crypto' as 'crypto' | 'moex' | 'imoex',
+      kind: 'crypto' as 'crypto' | 'moex',
     };
     const tasks = {
       currencyCoinmarketcap: [
@@ -74,14 +74,6 @@ describe('IndexWidgetService', () => {
           time: '12:30:00',
         },
       ]),
-      getIndex: jest.fn().mockResolvedValue({
-        ticker: 'IMOEX',
-        name: 'Moscow index',
-        price: 2888.5,
-        changePercent: -0.5,
-        time: '12:30:00',
-        delayed: true,
-      }),
     };
     const tbank = {
       enabled: true,
@@ -262,7 +254,7 @@ describe('IndexWidgetService', () => {
     }
   });
 
-  it('keeps MOEX and IMOEX snapshots separate and preserves the selected kind on pause and refresh', async () => {
+  it('keeps crypto and MOEX snapshots separate and preserves the selected kind on pause and refresh', async () => {
     const { service, posts, bybit, moex, state, ctx } = setup();
     await service.show(ctx, 'moex');
     let text = posts.text.mock.calls[0][1];
@@ -300,19 +292,14 @@ describe('IndexWidgetService', () => {
     expect(posts.text.mock.calls[2][2].reply_markup.inline_keyboard[0]).toEqual(
       buttons[0],
     );
-    await service.show(ctx, 'imoex');
-    text = posts.text.mock.calls[3][1];
-    expect(text).toContain('<b>IMOEX</b> 2888.50 п.  -0.50%');
-    expect(text).toContain('MOEX · 12:30:00 · данные с задержкой');
     expect(moex.getTop10).toHaveBeenCalledTimes(1);
-    expect(moex.getIndex).toHaveBeenCalledTimes(1);
     await service.show(ctx);
     expect(posts.text).toHaveBeenLastCalledWith(
       ctx,
       expect.stringContaining('<b>Coin    Price        24h%</b>'),
       expect.objectContaining({ __indexKind: 'crypto' }),
     );
-    expect(posts.removeCommand).toHaveBeenCalledTimes(3);
+    expect(posts.removeCommand).toHaveBeenCalledTimes(2);
   });
 
   it('formats sub-dollar prices up to eight digits without grouping and refreshes a changed last row', async () => {

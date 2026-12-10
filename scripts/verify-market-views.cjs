@@ -26,7 +26,7 @@ const output = path.resolve(process.argv[4]);
   const posts = { text: async (_ctx, text, extra) => { captures.push({ kind: extra.__indexKind, text, pause: extra.reply_markup }); }, setIndexPaused: async () => {}, removeCommand: async () => true };
   const widget = new IndexWidgetService(tasks, bybit, posts, {}, moex, bank);
   const ctx = { chat: { id: 1 }, message: { message_id: 1 } };
-  for (const kind of ['crypto', 'moex', 'imoex']) await widget.show(ctx, kind);
+  for (const kind of ['crypto', 'moex']) await widget.show(ctx, kind);
   const report = { at: new Date().toISOString(), widgets: captures, charts: [], periodCount: MTP_PERIODS.length, pngsAreVerificationArtifactsOnly: true };
   for (const [ticker, timeframe] of [['BTCUSDT.P', '1d'], ['SBER', '4h']]) {
     const provider = ticker === 'SBER' ? bank : bybit;

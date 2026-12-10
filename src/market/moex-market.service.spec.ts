@@ -11,7 +11,7 @@ const NOW = 1_800_000_000_000;
 type Table = { columns: string[]; data: unknown[][] };
 type Fixture = { securities: Table; marketdata: Table };
 
-function fixture(name: 'shares' | 'index'): Fixture {
+function fixture(name: 'shares'): Fixture {
   return JSON.parse(
     readFileSync(resolve(__dirname, `fixtures/moex-${name}.json`), 'utf8'),
   );
@@ -132,35 +132,18 @@ describe('MoexMarketService', () => {
     expect(result[0].time).toBe('2026-12-10 12:49:15');
   });
 
-  it('reads the real positive IMOEX daily movement rather than its last tick', async () => {
-    get.mockResolvedValue({ data: fixture('index') });
-    const result = await service.getIndex();
-    expect(result).toMatchObject({
-      ticker: 'IMOEX',
-      name: 'Индекс МосБиржи',
-      price: 2240.9,
-      time: '2026-12-10 12:49:13',
-      delayed: true,
-    });
-    expect(result.changePercent).toBeCloseTo(0.18, 2);
-    expect(result.changePercent).not.toBe(0.02);
-  });
-
   it('shares in-flight requests and caches each result for only 30 seconds', async () => {
-    get.mockResolvedValue({ data: fixture('index') });
+    get.mockResolvedValue({ data: page(fixture('shares'), 0, 1) });
     await Promise.all([
-      service.getIndex(),
-      service.getIndex(),
-      service.getIndex(),
+      service.getTop10(),
+      service.getTop10(),
+      service.getTop10(),
     ]);
-    await service.getIndex();
+    await service.getTop10();
     expect(get).toHaveBeenCalledTimes(1);
     (Date.now as jest.Mock).mockReturnValue(NOW + 30_001);
-    await service.getIndex();
-    expect(get).toHaveBeenCalledTimes(2);
-    get.mockResolvedValue({ data: page(fixture('shares'), 0, 1) });
     await service.getTop10();
-    expect(get).toHaveBeenCalledTimes(3);
+    expect(get).toHaveBeenCalledTimes(2);
   });
 
   it('handles a board ignoring pagination without looping or duplicate shares', async () => {
@@ -173,29 +156,28 @@ describe('MoexMarketService', () => {
 
   it('sanitizes failed requests, clears pending state, and never caches malformed payloads', async () => {
     get.mockRejectedValueOnce(new Error('secret header and private path'));
-    await expect(service.getIndex()).rejects.toThrow(
+    await expect(service.getTop10()).rejects.toThrow(
       'Данные Московской биржи временно недоступны',
     );
     get.mockResolvedValueOnce({
       data: { securities: { columns: [], data: [] } },
     });
-    await expect(service.getIndex()).rejects.toThrow(
+    await expect(service.getTop10()).rejects.toThrow(
       'Данные Московской биржи временно недоступны',
     );
-    const invalid = fixture('index');
+    const invalid = page(fixture('shares'), 0, 1);
     set(
       invalid.marketdata,
       invalid.marketdata.data[0],
-      'CURRENTVALUE',
+      'ISSUECAPITALIZATION',
       Infinity,
     );
-    set(invalid.marketdata, invalid.marketdata.data[0], 'LASTVALUE', null);
     get.mockResolvedValueOnce({ data: invalid });
-    await expect(service.getIndex()).rejects.toThrow(
+    await expect(service.getTop10()).rejects.toThrow(
       'Данные Московской биржи временно недоступны',
     );
-    get.mockResolvedValueOnce({ data: fixture('index') });
-    expect((await service.getIndex()).price).toBe(2240.9);
+    get.mockResolvedValueOnce({ data: page(fixture('shares'), 0, 1) });
+    expect(await service.getTop10()).toHaveLength(1);
     expect(get).toHaveBeenCalledTimes(4);
   });
 
@@ -204,8 +186,8 @@ describe('MoexMarketService', () => {
     service = new MoexMarketService(
       new ConfigService({ TBANK_CA_FILE: caPath }),
     );
-    get.mockResolvedValue({ data: fixture('index') });
-    await service.getIndex();
+    get.mockResolvedValue({ data: page(fixture('shares'), 0, 1) });
+    await service.getTop10();
     const agent = get.mock.calls[0][1].httpsAgent;
     expect(agent.options.rejectUnauthorized).toBe(true);
     expect(agent.options.ca.slice(0, -1)).toEqual([...rootCertificates]);

@@ -161,8 +161,7 @@ export class IndexWidgetService implements OnModuleInit, OnModuleDestroy {
     const snapshot = this.snapshots.get(kind);
     if (snapshot && snapshot.expires > Date.now()) return snapshot.text;
     if (this.building.has(kind)) return this.building.get(kind);
-    const pending =
-      kind === 'crypto' ? this.fetchText() : this.fetchMoexText(kind);
+    const pending = kind === 'crypto' ? this.fetchText() : this.fetchMoexText();
     this.building.set(kind, pending);
     try {
       const text = await pending;
@@ -180,20 +179,8 @@ export class IndexWidgetService implements OnModuleInit, OnModuleDestroy {
       .join('\n');
   }
 
-  private async fetchMoexText(kind: 'moex' | 'imoex'): Promise<string> {
+  private async fetchMoexText(): Promise<string> {
     if (!this.moex) return 'Данные MOEX пока недоступны.';
-    if (kind === 'imoex') {
-      const index = await this.moex.getIndex();
-      const price = Number.isFinite(index.price)
-        ? this.formatPrice(index.price)
-        : '—';
-      return [
-        `<b>IMOEX</b> ${price} п.  ${this.formatPercent(index.changePercent)}`,
-        `MOEX · ${this.escapeHtml(index.time)}${
-          index.delayed ? ' · данные с задержкой' : ''
-        }`,
-      ].join('\n');
-    }
     const shares = [...(await this.moex.getTop10())]
       .sort((a, b) => b.capitalization - a.capitalization)
       .slice(0, 10);
