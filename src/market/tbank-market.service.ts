@@ -151,7 +151,7 @@ export class TBankMarketService {
         !/^[A-Z0-9._-]{1,24}$/.test(ticker) ||
         !(
           (kind === 'share' && board === 'TQBR') ||
-          (kind === 'etf' && board === 'TQTF') ||
+          (kind === 'etf' && (board === 'TQBR' || board === 'TQTF')) ||
           (kind === 'future' && board === 'SPBFUT')
         )
       )
@@ -191,11 +191,17 @@ export class TBankMarketService {
         isMoex(item) &&
         (!board || text(item.classCode).toUpperCase() === board),
     );
-    const preferred = candidates.filter(
-      (item) =>
-        (market(item) === 'share' && item.classCode === 'TQBR') ||
-        (market(item) === 'etf' && item.classCode === 'TQTF'),
-    );
+    // Funds moved to TQBR in 2026; the catalogue still includes old TQTF UIDs.
+    const rank = (item: Data) => {
+      const kind = market(item);
+      if ((kind === 'share' || kind === 'etf') && item.classCode === 'TQBR')
+        return 0;
+      if (kind === 'etf' && item.classCode === 'TQTF') return 1;
+      if (kind === 'future' && item.classCode === 'SPBFUT') return 0;
+      return 2;
+    };
+    const best = Math.min(...candidates.map(rank));
+    const preferred = candidates.filter((item) => rank(item) === best);
     const unique = new Map(
       (preferred.length && !board ? preferred : candidates).map((item) => [
         text(item.uid || item.instrumentUid),

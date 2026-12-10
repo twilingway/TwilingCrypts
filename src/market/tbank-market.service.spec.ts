@@ -278,6 +278,29 @@ describe('TBankMarketService', () => {
     expect(post.mock.calls[2][0]).toMatch(/InstrumentsService\/ShareBy$/);
   });
 
+  it('prefers the current TQBR fund over its old TQTF listing and includes it in search', async () => {
+    const current = {
+      ...full,
+      ticker: 'SBMX',
+      instrumentType: 'etf',
+      classCode: 'TQBR',
+      uid: 'current-fund',
+    };
+    const old = { ...current, classCode: 'TQTF', uid: 'old-fund' };
+    post.mockResolvedValue({ data: { instruments: [old, current] } });
+    const service = create();
+    await expect(finish(service.resolve('SBMX'))).resolves.toMatchObject({
+      uid: 'current-fund',
+      market: 'etf',
+    });
+    await expect(finish(service.resolve('SBMX@TQTF'))).resolves.toMatchObject({
+      uid: 'old-fund',
+    });
+    expect(await finish(service.search('SBMX'))).toHaveLength(1);
+    post.mockResolvedValue({ data: { instruments: [current] } });
+    expect(await finish(service.search('SBMX'))).toHaveLength(1);
+  });
+
   it.each(CHART_TIMEFRAMES)(
     'paginates $key backwards within its native range and cap until 1280 real bars',
     async ({ key, seconds }) => {
