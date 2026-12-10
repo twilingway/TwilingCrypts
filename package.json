@@ -26,6 +26,7 @@
     "migration:revert": "npm run typeorm:config migration:revert"
   },
   "dependencies": {
+    "@napi-rs/canvas": "1.2.1",
     "@nestjs/axios": "^3.0.1",
     "@nestjs/common": "^9.0.0",
     "@nestjs/config": "^2.3.2",

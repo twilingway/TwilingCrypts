@@ -1,0 +1,82 @@
+{
+"securities": {
+	"metadata": {
+		"SECID": {"type": "string", "bytes": 36, "max_size": 0},
+		"BOARDID": {"type": "string", "bytes": 12, "max_size": 0},
+		"NAME": {"type": "string", "bytes": 384, "max_size": 0},
+		"DECIMALS": {"type": "int32"},
+		"SHORTNAME": {"type": "string", "bytes": 192, "max_size": 0},
+		"ANNUALHIGH": {"type": "double"},
+		"ANNUALLOW": {"type": "double"},
+		"CURRENCYID": {"type": "string", "bytes": 12, "max_size": 0},
+		"CALCMODE": {"type": "string", "bytes": 36, "max_size": 0}
+	},
+	"columns": ["SECID", "BOARDID", "NAME", "DECIMALS", "SHORTNAME", "ANNUALHIGH", "ANNUALLOW", "CURRENCYID", "CALCMODE"],
+	"data": [
+		["IMOEX", "SNDX", "Индекс МосБиржи", 2, "Индекс МосБиржи", 2912.01, 1898.51, "RUB", "PR"]
+	]
+},
+"marketdata": {
+	"metadata": {
+		"SECID": {"type": "string", "bytes": 36, "max_size": 0},
+		"BOARDID": {"type": "string", "bytes": 12, "max_size": 0},
+		"LASTVALUE": {"type": "double"},
+		"OPENVALUE": {"type": "double"},
+		"CURRENTVALUE": {"type": "double"},
+		"LASTCHANGE": {"type": "double"},
+		"LASTCHANGETOOPENPRC": {"type": "double"},
+		"LASTCHANGETOOPEN": {"type": "double"},
+		"UPDATETIME": {"type": "time", "bytes": 10, "max_size": 0},
+		"LASTCHANGEPRC": {"type": "double"},
+		"VALTODAY": {"type": "double"},
+		"MONTHCHANGEPRC": {"type": "double"},
+		"YEARCHANGEPRC": {"type": "double"},
+		"SEQNUM": {"type": "int64"},
+		"SYSTIME": {"type": "datetime", "bytes": 19, "max_size": 0},
+		"TIME": {"type": "time", "bytes": 10, "max_size": 0},
+		"VALTODAY_USD": {"type": "double"},
+		"LASTCHANGEBP": {"type": "double"},
+		"MONTHCHANGEBP": {"type": "double"},
+		"YEARCHANGEBP": {"type": "double"},
+		"CAPITALIZATION": {"type": "double"},
+		"CAPITALIZATION_USD": {"type": "double"},
+		"HIGH": {"type": "double"},
+		"LOW": {"type": "double"},
+		"TRADEDATE": {"type": "date", "bytes": 10, "max_size": 0},
+		"TRADINGSESSION": {"type": "string", "bytes": 3, "max_size": 0},
+		"VOLTODAY": {"type": "double"},
+		"TRADE_SESSION_DATE": {"type": "date", "bytes": 10, "max_size": 0},
+		"VALTODAY_CURR": {"type": "double"},
+		"CAPITALIZATION_CURR": {"type": "double"},
+		"OFFICIAL_CLOSE": {"type": "double"},
+		"OFFICIAL_CLOSE_TIME": {"type": "datetime", "bytes": 19, "max_size": 0},
+		"PREV_DAY_CLOSE": {"type": "double"},
+		"PREV_DAY_CLOSE_CHANGEPRC": {"type": "double"}
+	},
+	"columns": ["SECID", "BOARDID", "LASTVALUE", "OPENVALUE", "CURRENTVALUE", "LASTCHANGE", "LASTCHANGETOOPENPRC", "LASTCHANGETOOPEN", "UPDATETIME", "LASTCHANGEPRC", "VALTODAY", "MONTHCHANGEPRC", "YEARCHANGEPRC", "SEQNUM", "SYSTIME", "TIME", "VALTODAY_USD", "LASTCHANGEBP", "MONTHCHANGEBP", "YEARCHANGEBP", "CAPITALIZATION", "CAPITALIZATION_USD", "HIGH", "LOW", "TRADEDATE", "TRADINGSESSION", "VOLTODAY", "TRADE_SESSION_DATE", "VALTODAY_CURR", "CAPITALIZATION_CURR", "OFFICIAL_CLOSE", "OFFICIAL_CLOSE_TIME", "PREV_DAY_CLOSE", "PREV_DAY_CLOSE_CHANGEPRC"],
+	"data": [
+		["IMOEX", "SNDX", 2240.44, 2238.3, 2240.9, 0.46, 0.12, 2.6, "12:49:13", 0.02, 26546013724.00, -4.19, -19, 20261210124913, "2026-12-10 12:49:13", "12:49:13", 320619132.11, 46, -9791, -52572, 5576038670141, 67346634323.851006, 2256.5, 2236.56, "2026-12-10", "1", null, "2026-12-10", null, null, null, null, 2236.77, 0.18]
+	]
+},
+"dataversion": {
+	"metadata": {
+		"data_version": {"type": "int32"},
+		"seqnum": {"type": "int64"},
+		"trade_date": {"type": "date", "bytes": 10, "max_size": 0},
+		"trade_session_date": {"type": "date", "bytes": 10, "max_size": 0}
+	},
+	"columns": ["data_version", "seqnum", "trade_date", "trade_session_date"],
+	"data": [
+		[9117, 20261210124910, "2026-12-10", "2026-12-10"]
+	]
+},
+"marketdata_yields": {
+	"metadata": {
+		"boardid": {"type": "string", "bytes": 12, "max_size": 0},
+		"secid": {"type": "string", "bytes": 36, "max_size": 0}
+	},
+	"columns": ["boardid", "secid"],
+	"data": [
+
+	]
+}}

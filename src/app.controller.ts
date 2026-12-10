@@ -1,12 +1,16 @@
 import { Controller, Get } from '@nestjs/common';
 import { AppService } from './app.service';
 import { TasksService } from './tasks/tasks.service';
+import { ChartService } from './charts/chart.service';
+import { BotPostsService } from './telegram/bot-posts.service';
 
 @Controller()
 export class AppController {
   constructor(
     private readonly appService: AppService,
     private readonly tasksService: TasksService,
+    private readonly charts: ChartService,
+    private readonly posts: BotPostsService,
   ) {}
 
   @Get('health')
@@ -15,9 +19,10 @@ export class AppController {
       status: 'ok',
       feeds: {
         coinmarketcap: this.tasksService.currencyCoinmarketcap.length,
-        binance: this.tasksService.binance.length,
-        bitfinex: this.tasksService.bitfinex.length,
       },
+      cryptoProvider: 'Bybit',
+      charts: this.charts.stats(),
+      updates: this.posts.stats(),
     };
   }
 

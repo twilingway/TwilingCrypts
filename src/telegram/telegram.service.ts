@@ -1,276 +1,181 @@
-/* eslint-disable prettier/prettier */
 import { Logger } from '@nestjs/common';
-import { Ctx, Message, On, Start, Update } from 'nestjs-telegraf';
-
 import { ConfigService } from '@nestjs/config';
-import { TasksService } from '../tasks/tasks.service';
-import { Scenes, Telegraf } from 'telegraf';
+import { Ctx, Message, On, Start, Update } from 'nestjs-telegraf';
+import { Context } from 'telegraf';
 import { User } from 'node-telegram-bot-api';
+import { TasksService } from '../tasks/tasks.service';
+import { ChartTelegramService } from './chart-telegram.service';
+import { IndexWidgetService } from './index-widget.service';
+import { BotPostsService } from './bot-posts.service';
+import { validInstrumentQuery } from '../market/instrument-search';
 
-type Context = Scenes.SceneContext;
-
-const commands = [
-  {
-    command: 'start',
-    description: 'Start Bot',
-  },
-  {
-    command: 'help',
-    description: 'Write short name of the currency',
-  },
-  {
-    command: 'index',
-    description: 'Get Top 10 Currencies from Coinmarketcap.com',
-  },
+export const BOT_COMMANDS = [
+  { command: 'start', description: 'Открыть бота' },
+  { command: 'help', description: 'Котировки и графики' },
+  { command: 'index', description: 'Топ-10: живые котировки Bybit' },
+  { command: 'moex', description: 'Топ-10 акций РФ' },
+  { command: 'imoex', description: 'Индекс Мосбиржи' },
+  { command: 'chart', description: 'График по тикеру' },
+  { command: 'search', description: 'Найти инструмент по названию' },
+  { command: 'btc', description: 'Bitcoin · Bybit' },
+  { command: 'eth', description: 'Ethereum · Bybit' },
+  { command: 'sber', description: 'Сбербанк' },
+  { command: 'gazp', description: 'Газпром' },
 ];
 
-interface IUser {
-  [key: number]: User;
-}
-
-interface IStatus {
-  users: IUser;
-  userCount: number;
-  countsH: number;
-  counts24h: number;
-  countsMonth: number;
-}
-
 @Update()
-export class TelegramService extends Telegraf<Context> {
+export class TelegramService {
   private readonly logger = new Logger(TelegramService.name);
-  private _status: IStatus = {
-    users: {} as IUser,
-    userCount: 0,
-    countsH: 0,
-    counts24h: 0,
-    countsMonth: 0,
-  };
+  private readonly users = new Set<number>();
+  private requests = 0;
+
   constructor(
-    private readonly configService: ConfigService,
-    private readonly tasksService: TasksService,
-  ) {
-    super(configService.get('TELEGRAM_API_TOKEN'));
-  }
+    private readonly config: ConfigService,
+    private readonly tasks: TasksService,
+    private readonly charts: ChartTelegramService,
+    private readonly indexes: IndexWidgetService,
+    private readonly posts: BotPostsService,
+  ) {}
 
-  async updateStatus(from: User) {
-    if (!this._status.users.hasOwnProperty(from.id)) {
-      this._status.users[from.id] = from;
-      this._status.userCount += 1;
+  async updateStatus(user?: User) {
+    if (user) {
+      if (this.users.size >= 10000)
+        this.users.delete(this.users.values().next().value);
+      this.users.add(user.id);
     }
-    this._status.countsH += 1;
-    this._status.counts24h += 1;
-    this._status.countsMonth += 1;
-  }
-
-  async clearStatus() {
-    this._status.users = {} as IUser;
-    this._status.countsH = 0;
-    this._status.counts24h = 0;
-    this._status.countsMonth = 0;
+    this.requests++;
   }
 
   @Start()
   async startCommand(@Ctx() ctx: Context) {
-    await ctx.telegram.setMyCommands(commands);
-    this.updateStatus(ctx.message.from);
-
-    await ctx.reply(
-      `<b>Welcome to TwilingCryptsBot.</b>\nHere you can get the latest cryptocurrency quotes\nTo learn more about the bot's capabilities,\nsee the help section. /help`,
-      {
-        parse_mode: 'HTML',
-        disable_web_page_preview: true,
-      },
+    const incoming = ctx.message ?? ctx.channelPost;
+    await this.updateStatus(ctx.from);
+    const message = await ctx.reply(
+      'TwilingCrypts\n\n!BTC — Bybit spot\n!BTCUSDT.P — бессрочный контракт\n!SBER — Московская биржа\n\n/index — топ-10 криптовалют\n/moex — топ-10 акций РФ\n/imoex — индекс Мосбиржи\n/chart — выбрать инструмент\n/search ВТБ — поиск по названию',
+    );
+    await this.posts.markBotPost(
+      ctx.chat.id,
+      message.message_id,
+      incoming && 'message_thread_id' in incoming
+        ? incoming.message_thread_id
+        : undefined,
     );
   }
 
+  @On('channel_post')
+  async channelPost(@Ctx() ctx: Context) {
+    const incoming = ctx.channelPost;
+    if (!incoming || !('text' in incoming)) return;
+    if (/^\/start(?:@twilingcrypts_bot)?$/i.test(incoming.text.trim()))
+      await this.startCommand(ctx);
+    else await this.getMessage(incoming.text, ctx);
+  }
+
   @On('text')
-  async getMessage(@Message('text') message: string, @Ctx() ctx: Context) {
-    const mes = message.toLowerCase();
-
-    if (mes === '/statusinfo') {
+  async getMessage(@Message('text') text: string, @Ctx() ctx: Context) {
+    const incoming = ctx.message ?? ctx.channelPost;
+    const command = text
+      .trim()
+      .toLowerCase()
+      .replace(/@twilingcrypts_bot(?=\s|$)/, '');
+    const shortcut = /^\/(btc|eth|sber|gazp)$/.exec(command);
+    if (shortcut) {
+      await this.charts.show(ctx, `!${shortcut[1].toUpperCase()}`);
+      return;
+    }
+    const search = /^\/search(?:\s+(.+))?$/i.exec(command);
+    if (search?.[1]) {
+      await this.charts.search(ctx, search[1]);
+      return;
+    }
+    if (search) {
       await ctx.reply(
-        `userCount: ${this._status.userCount}\ncountsH: ${this._status.countsH}\ncounts24h: ${this._status.counts24h}\ncountsMonth: ${this._status.countsMonth}`,
+        'Введите название или тикер, например ВТБ, Газпром или BTC.',
         {
-          parse_mode: 'HTML',
-          disable_web_page_preview: true,
+          reply_markup: {
+            force_reply: true,
+            selective: true,
+            input_field_placeholder: 'ВТБ, Газпром или BTC',
+          },
         },
       );
+      return;
     }
-
-    if (mes === '/clearstatus') {
-      await this.clearStatus().then(async () => {
-        await ctx.reply(`Статус очищен`, {
-          parse_mode: 'HTML',
-          disable_web_page_preview: true,
-        });
-      });
+    const explicit = /^\/chart\s+(.+)$/i.exec(command);
+    if (explicit) {
+      await this.charts.show(ctx, `!${explicit[1].replace(/^!/, '')}`);
+      return;
     }
-    if (mes === '/help' || mes === '/help@twilingcrypts_bot') {
-      const answer =
-        'Write short name of the currency. \n' +
-        '<b>!BTC, !ETH, !TON</b> so on.\n' +
-        'If you specify a currency less than 4 characters long, \n<b>USD it will be appended to the end of the line</b>\n' +
-        'For a more precise search, enter the full name of the crypto pair, for example <b>!XRPBTC</b>\n' +
-        'Write /index GET TO TOP 10 Currencies from Coinmarketcap.com';
-      await ctx.reply(answer, {
-        parse_mode: 'HTML',
-        disable_web_page_preview: true,
-      });
-    }
-    if (mes === '/test') {
+    if (command === '/chart') {
       await ctx.reply(
-        '<b>bold</b>, <strong>bold</strong>\n' +
-          '<i>italic</i>, <em>italic</em>\n' +
-          '<u>underline</u>, <ins>underline</ins> \n' +
-          '<s>strikethrough</s>, <strike>strikethrough</strike>, <del>strikethrough</del>\n' +
-          '<span class="tg-spoiler">spoiler</span>, <tg-spoiler>spoiler</tg-spoiler>\n' +
-          '<b>bold <i>italic bold <s>italic bold strikethrough <span class="tg-spoiler">italic bold strikethrough spoiler</span></s> <u>underline italic bold</u></i> bold</b>\n' +
-          '<a href="http://www.example.com/">inline URL</a>\n' +
-          '<a href="tg://user?id=123456789">inline mention of a user</a>\n' +
-          '<tg-emoji emoji-id="5368324170671202286">👍</tg-emoji>\n' +
-          '<code>inline fixed-width code</code>\n' +
-          '<pre>pre-formatted fixed-width code block</pre>\n' +
-          '<pre><code class="language-python">pre-formatted fixed-width code block written in the Python programming language</code></pre>\n' +
-          '<b>TEST</b>                            5 пробелов',
+        'Введите тикер или название, например BTC, SBER или ВТБ.',
         {
-          parse_mode: 'HTML',
-          disable_web_page_preview: true,
+          reply_markup: {
+            force_reply: true,
+            selective: true,
+            input_field_placeholder: 'BTC, SBER или ВТБ',
+          },
         },
       );
+      return;
     }
     if (
-      mes.toLowerCase() === '/index' ||
-      mes.toLowerCase() === '/index@twilingcrypts_bot'
+      incoming &&
+      'reply_to_message' in incoming &&
+      incoming.reply_to_message?.from?.id === ctx.botInfo?.id &&
+      'text' in incoming.reply_to_message &&
+      /^(Введите тикер|Введите название или тикер)/.test(
+        incoming.reply_to_message.text,
+      ) &&
+      validInstrumentQuery(text)
     ) {
-      let answer = '<b>Coin       Price                 24h%</b>\n';
-
-      if (!this.tasksService.currencyCoinmarketcap.length) {
-        await ctx.reply(
-          '<b>TOP 10 Empty. Please try again in 5 minutes later.</b>',
-          {
-            parse_mode: 'HTML',
-            disable_web_page_preview: true,
-          },
-        );
-        return;
-      }
-      this.tasksService.currencyCoinmarketcap.forEach((item) => {
-        answer =
-          answer +
-          `<code><b>${(item?.symbol + '   ')
-            .toString()
-            .substring(0, 5)}</b>$${item?.quote?.USD?.price
-            .toString()
-            .substring(0, 8)} ${
-            item?.quote?.USD?.percent_change_24h?.toString().includes('-')
-              ? ''
-              : ' '
-          }${Number(item?.quote?.USD?.percent_change_24h).toFixed(
-            2,
-          )}%</code>\n`;
-      });
-      try {
-        const res = await ctx
-          .reply(answer, {
-            parse_mode: 'HTML',
-            disable_web_page_preview: true,
-          })
-          .catch((error) => {
-            this.logger.error(error);
-            throw 'An error happened!';
-          });
-        this.updateStatus(ctx.message.from);
-        // this.logger.debug('debug:>', res);
-      } catch (error) {
-        this.logger.error(error);
-        throw 'An error happened!';
-      }
+      if (incoming.reply_to_message.text.startsWith('Введите название'))
+        await this.charts.search(ctx, text.trim());
+      else await this.charts.show(ctx, `!${text.trim()}`);
+      return;
     }
-    if (mes.startsWith('!')) {
-      if (this.tasksService.binance.length || this.tasksService.bitfinex.length) {
-        const m = mes.substring(1).toUpperCase();
-        let symbol: any;
-        symbol = this.tasksService.binance.find((item) =>
-          item.symbol.includes(m.length <= 4 ? m + 'USD' : m),
+    if (command.startsWith('!')) {
+      await this.updateStatus(ctx.from);
+      await this.charts.show(ctx, text);
+      return;
+    }
+    if (command === '/index' || command === '/moex' || command === '/imoex') {
+      try {
+        await this.indexes.show(
+          ctx,
+          command === '/moex'
+            ? 'moex'
+            : command === '/imoex'
+            ? 'imoex'
+            : 'crypto',
         );
-
-        if (symbol) {
-          const answer = `💱<b>${
-            symbol.symbol
-          }:</b>\nLAST: ${symbol.lastPrice.substring(0, 8)} ${
-            symbol.priceChangePercent.includes('-') ? '📉' : '📈'
-          } ${Number(symbol.priceChangePercent).toFixed(
-            2,
-          )}%\nBID/ASK: ${symbol.bidPrice.substring(
-            0,
-            8,
-          )}/${symbol.askPrice.substring(
-            0,
-            8,
-          )}\nFROM: <a href="https://www.binance.com/en/trade/${
-            symbol.symbol
-          }">www.binance.com</a>`;
-          const res = await ctx
-            .reply(answer, {
-              parse_mode: 'HTML',
-              disable_web_page_preview: true,
-            })
-            .catch((error) => {
-              this.logger.error(error);
-              throw 'An error happened!';
-            });
-          this.updateStatus(ctx.message.from);
-          return;
-        }
-
-        symbol = this.tasksService?.bitfinex?.find((item) =>
-          item[0].includes(m.length <= 4 ? m + 'USD' : m),
+        await this.updateStatus(ctx.from);
+      } catch {
+        this.logger.warn('Index request failed');
+        await ctx.reply(
+          'Котировки временно недоступны. Попробуйте чуть позже.',
         );
-
-        if (symbol) {
-          const answer = `💱<b>${symbol[0].substring(1)}:</b>\nLAST: ${symbol[7]
-            .toString()
-            .substring(0, 8)} ${
-            symbol[6].toString().includes('-') ? '📉' : '📈'
-          } ${Number(symbol[6] * 100).toFixed(2)}%\nBID/ASK: ${symbol[1]
-            .toString()
-            .substring(0, 8)}/${symbol[3]
-            .toString()
-            .substring(0, 8)}\nFROM: <a href="https://trading.bitfinex.com/t/${
-            symbol[0]
-          }">www.bitfinex.com/t/${symbol[0]}</a>`;
-          await ctx
-            .reply(answer, {
-              parse_mode: 'HTML',
-              disable_web_page_preview: true,
-            })
-            .catch((error) => {
-              this.logger.error(error);
-              throw 'An error happened!';
-            });
-          this.updateStatus(ctx.message.from);
-          return;
-        }
-
-        if (!symbol) {
-          await ctx.reply('<b>Symbol don`t found</b>', {
-            parse_mode: 'HTML',
-            disable_web_page_preview: true,
-          });
-          this.updateStatus(ctx.message.from);
-          return;
-        }
       }
-
-      await ctx.reply(
-        '<b>Data Empty. Please try again in 1 minutes later.</b>',
-        {
-          parse_mode: 'HTML',
-          disable_web_page_preview: true,
-        },
+      return;
+    }
+    if (command === '/help') {
+      const message = await ctx.reply(
+        '!BTC — криптовалюта\n!BTCUSDT.P — бессрочный контракт\n!SBER, !GAZP, !ВТБ — российские акции\n/search ВТБ — поиск по названию или тикеру\n\nМожно указать период: !SBER 15m.\nТаймфреймы переключаются кнопками под графиком.\n\n/index — топ-10 криптовалют\n/moex — топ-10 акций РФ\n/imoex — индекс Мосбиржи',
       );
-      this.updateStatus(ctx.message.from);
+      await this.posts.markBotPost(
+        ctx.chat.id,
+        message.message_id,
+        incoming && 'message_thread_id' in incoming
+          ? incoming.message_thread_id
+          : undefined,
+      );
+    }
+    if (command === '/statusinfo')
+      await ctx.reply(`Users: ${this.users.size}\nRequests: ${this.requests}`);
+    if (command === '/clearstatus') {
+      this.users.clear();
+      this.requests = 0;
+      await ctx.reply('Статус очищен');
     }
   }
 }
