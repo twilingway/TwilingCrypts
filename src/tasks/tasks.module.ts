@@ -3,7 +3,7 @@ import { HttpModule } from '@nestjs/axios';
 import { TasksService } from './tasks.service';
 
 @Module({
-  imports: [HttpModule],
+  imports: [HttpModule.register({ timeout: 15000 })],
   providers: [TasksService],
   exports: [TasksService],
 })

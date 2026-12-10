@@ -3,8 +3,10 @@ node_modules
 .gitignore
 .idea
 .vscode
-# .env
-# .env.production
+.env
+.env.*
+!.env.example
+artifacts
 Dockerfile
 Dockerfile.dev
 Dockerfile.prod

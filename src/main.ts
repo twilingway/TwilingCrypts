@@ -1,15 +1,44 @@
 import { NestFactory } from '@nestjs/core';
 import { AppModule } from './app.module';
 import { getBotToken } from 'nestjs-telegraf';
-// import { config } from 'dotenv';
-// config();
+import { ConfigService } from '@nestjs/config';
+import { Logger } from '@nestjs/common';
+import { Telegraf } from 'telegraf';
 
 async function bootstrap() {
   const app = await NestFactory.create(AppModule);
-  const bot = app.get(getBotToken());
-  app.use(bot.webhookCallback('/bot'));
+  const config = app.get(ConfigService);
+  const bot = app.get<Telegraf>(getBotToken());
+  const domain = config.getOrThrow<string>('TELEGRAM_WEBHOOK_DOMAIN');
+  const secretToken = config.get<string>('TELEGRAM_WEBHOOK_SECRET');
+  if (config.get('NODE_ENV') === 'production' && !secretToken) {
+    throw new Error('TELEGRAM_WEBHOOK_SECRET is required in production');
+  }
   app.setGlobalPrefix('api');
   app.enableCors();
-  await app.listen(3030);
+  app.enableShutdownHooks();
+  await app.listen(
+    Number(config.get('PORT') || 3030),
+    config.get<string>('HOST') || '127.0.0.1',
+  );
+  await bot.launch({
+    webhook: {
+      domain,
+      hookPath: '/bot',
+      host: '127.0.0.1',
+      port: Number(config.get('TELEGRAM_WEBHOOK_PORT') || 3031),
+      secretToken,
+      ipAddress: config.get('TELEGRAM_WEBHOOK_IP'),
+      maxConnections: 10,
+    },
+  });
+  Logger.log('Telegram webhook registered', 'Bootstrap');
 }
-bootstrap();
+bootstrap().catch(() => {
+  // Telegram/network exceptions can contain the token in the request URL.
+  Logger.error(
+    'Startup failed; check configuration and API connectivity',
+    'Bootstrap',
+  );
+  process.exit(1);
+});

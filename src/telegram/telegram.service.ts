@@ -3,7 +3,7 @@ import { Logger } from '@nestjs/common';
 import { Ctx, Message, On, Start, Update } from 'nestjs-telegraf';
 
 import { ConfigService } from '@nestjs/config';
-import { TasksService } from 'src/tasks/tasks.service';
+import { TasksService } from '../tasks/tasks.service';
 import { Scenes, Telegraf } from 'telegraf';
 import { User } from 'node-telegram-bot-api';
 
@@ -72,7 +72,7 @@ export class TelegramService extends Telegraf<Context> {
 
   @Start()
   async startCommand(@Ctx() ctx: Context) {
-    ctx.telegram.setMyCommands(commands);
+    await ctx.telegram.setMyCommands(commands);
     this.updateStatus(ctx.message.from);
 
     await ctx.reply(
@@ -188,7 +188,7 @@ export class TelegramService extends Telegraf<Context> {
       }
     }
     if (mes.startsWith('!')) {
-      if (this.tasksService.binance.length) {
+      if (this.tasksService.binance.length || this.tasksService.bitfinex.length) {
         const m = mes.substring(1).toUpperCase();
         let symbol: any;
         symbol = this.tasksService.binance.find((item) =>

@@ -1,5 +1,5 @@
 import { HttpService } from '@nestjs/axios';
-import { Injectable, Logger } from '@nestjs/common';
+import { Injectable, Logger, OnModuleInit } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { Cron, CronExpression } from '@nestjs/schedule';
 import { AxiosError, AxiosResponse } from 'axios';
@@ -55,7 +55,7 @@ interface ICoinmarketcapResponse {
 }
 
 @Injectable()
-export class TasksService {
+export class TasksService implements OnModuleInit {
   private readonly logger = new Logger(TasksService.name);
   private _currencyCoinmarketcap: ICoinmarketcap[] = [];
   private _binance: IBinanceSymbol[] = [];
@@ -65,6 +65,22 @@ export class TasksService {
     private readonly configService: ConfigService, // private
     private readonly httpService: HttpService,
   ) {}
+
+  async onModuleInit() {
+    await Promise.allSettled([
+      this.getTop10Currency(),
+      this.getBinanceSymbols(),
+      this.getBitfinexSymbols(),
+    ]);
+  }
+
+  private feedError(source: string, error: AxiosError): never {
+    const status = error.response?.status || error.code || 'network';
+    this.logger.warn(
+      `${source} request failed (${status}); retaining cached data`,
+    );
+    throw new Error(`${source} request failed (${status})`);
+  }
 
   public set currencyCoinmarketcap(data: ICoinmarketcap[]) {
     if (!data.length) {
@@ -101,8 +117,7 @@ export class TasksService {
         )
         .pipe(
           catchError((error: AxiosError) => {
-            this.logger.error(error.response.data);
-            throw 'An error happened!';
+            this.feedError('CoinMarketCap', error);
           }),
         ),
     );
@@ -117,8 +132,7 @@ export class TasksService {
         .get<IBinanceSymbol[]>('https://api3.binance.com/api/v3/ticker/24hr')
         .pipe(
           catchError((error: AxiosError) => {
-            this.logger.error(error.response.data);
-            throw 'An error happened!';
+            this.feedError('Binance', error);
           }),
         ),
     );
@@ -132,7 +146,7 @@ export class TasksService {
     const res = await firstValueFrom(
       this.httpService
         .get<Array<Array<any>>>(
-          'https://api.bitfinex.com/v2/tickers?symbols=ALL',
+          'https://api-pub.bitfinex.com/v2/tickers?symbols=ALL',
           {
             headers: {
               accept: 'application/json',
@@ -141,8 +155,7 @@ export class TasksService {
         )
         .pipe(
           catchError((error: AxiosError) => {
-            this.logger.error(error.response.data);
-            throw 'An error happened!';
+            this.feedError('Bitfinex', error);
           }),
         ),
     );

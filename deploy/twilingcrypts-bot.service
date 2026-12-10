@@ -1,0 +1,29 @@
+[Unit]
+Description=TwilingCrypts Telegram bot
+After=network-online.target
+Wants=network-online.target
+StartLimitIntervalSec=300
+StartLimitBurst=10
+
+[Service]
+Type=simple
+User=twilingcrypts
+Group=twilingcrypts
+WorkingDirectory=/opt/twilingcrypts-bot/current
+Environment=NODE_ENV=production
+Environment=NODE_OPTIONS=--max-old-space-size=128
+EnvironmentFile=/etc/twilingcrypts-bot/bot.env
+ExecStart=/usr/bin/node dist/src/main.js
+Restart=on-failure
+RestartSec=10
+TimeoutStopSec=30
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+UMask=0077
+MemoryMax=220M
+TasksMax=64
+
+[Install]
+WantedBy=multi-user.target

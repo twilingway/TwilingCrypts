@@ -10,12 +10,8 @@ const telegrafModuleOptions = (
   return {
     token: configService.get('TELEGRAM_API_TOKEN'),
 
-    launchOptions: {
-      webhook: {
-        domain: configService.get('TELEGRAM_WEBHOOK_DOMAIN'),
-        hookPath: '/bot',
-      },
-    },
+    // main.ts awaits startup so a failed registration cannot leave a healthy-looking app.
+    launchOptions: false,
   };
 };
 
