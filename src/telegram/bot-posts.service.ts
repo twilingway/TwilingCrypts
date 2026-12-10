@@ -2,6 +2,7 @@ import { Injectable, Logger, Optional } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { Input } from 'telegraf';
 import { indexKeyboard } from './index-keyboard';
+import { RamPostState } from './ram-post-state';
 import {
   CHART_TIMEFRAMES,
   ChartTimeframe,
@@ -34,6 +35,12 @@ interface StoredChat extends PostState {
   threadId?: number;
 }
 
+interface StalePost {
+  messageId: number;
+  at: number;
+  retryAt: number;
+}
+
 @Injectable()
 export class BotPostsService {
   private readonly logger = new Logger(BotPostsService.name);
@@ -45,6 +52,8 @@ export class BotPostsService {
   private readonly maxActiveChats: number;
   private queuedTelegramOperations = 0;
   private telegram?: any;
+  private readonly registry?: RamPostState;
+  private readonly stalePosts = new Map<number, StalePost[]>();
   private readonly deletePermissionChecked = new Set<number>();
   private readonly missingDeletePermission = new Set<number>();
   private readonly failedCommands = new Map<
@@ -61,6 +70,11 @@ export class BotPostsService {
     const value = /^\d+$/.test(raw) ? Number(raw) : NaN;
     this.maxActiveChats =
       Number.isSafeInteger(value) && value >= 1 && value <= 1000 ? value : 100;
+    const stateFile = config?.get<string>('POSTS_STATE_FILE');
+    if (stateFile) {
+      this.registry = new RamPostState(stateFile);
+      this.restore(this.registry.read());
+    }
   }
 
   stats(): {
@@ -72,6 +86,8 @@ export class BotPostsService {
     maxActiveChats: number;
     queuedTelegramOperations: number;
     missingDeletePermissionChats: number;
+    restartSafePostRegistry: boolean;
+    pendingPostDeletes: number;
   } {
     const rows = [...this.chats.values()];
     return {
@@ -86,6 +102,11 @@ export class BotPostsService {
       maxActiveChats: this.maxActiveChats,
       queuedTelegramOperations: this.queuedTelegramOperations,
       missingDeletePermissionChats: this.missingDeletePermission.size,
+      restartSafePostRegistry: Boolean(this.registry),
+      pendingPostDeletes: [...this.stalePosts.values()].reduce(
+        (sum, rows) => sum + rows.length,
+        0,
+      ),
     };
   }
 
@@ -222,6 +243,40 @@ export class BotPostsService {
     return this.post(ctx, 'chart', png, extra);
   }
 
+  bindTelegram(telegram: any): void {
+    this.telegram = telegram;
+  }
+
+  async cleanupStalePosts(): Promise<void> {
+    if (!this.telegram) return;
+    const due = [...this.stalePosts.entries()].filter(([, rows]) =>
+      rows.some(
+        (row) =>
+          row.retryAt <= Date.now() ||
+          row.at < Date.now() - 48 * 60 * 60 * 1000,
+      ),
+    );
+    for (const [chatId] of due.slice(0, 10)) {
+      await this.serial(chatId, () => this.flushStalePosts(chatId));
+    }
+  }
+
+  async discardOldChart(ctx: any): Promise<boolean> {
+    const message = ctx.callbackQuery?.message;
+    if (!this.validId(message?.message_id)) return false;
+    const chatId = message.chat.id;
+    this.telegram ||= ctx.telegram;
+    return this.serial(chatId, async () => {
+      if (this.isLivePost(chatId, message.message_id)) return false;
+      this.rememberStalePost(chatId, message.message_id);
+      this.checkpoint();
+      await this.flushStalePosts(chatId);
+      return !this.stalePosts
+        .get(chatId)
+        ?.some((post) => post.messageId === message.message_id);
+    });
+  }
+
   async removeCommand(ctx: any): Promise<boolean> {
     const chatId = ctx.chat?.id;
     const incoming = ctx.message ?? ctx.channelPost;
@@ -336,12 +391,20 @@ export class BotPostsService {
           );
           this.updateChartMeta(chatId, threadId, __chartMeta);
           if (!__background) this.activateChart(chatId, threadId);
+          await this.cleanAfterPublish(
+            this.chats.get(this.key(chatId, threadId)),
+            'chart',
+          );
           return true;
         });
       } catch (error) {
         if (this.notModified(error)) {
           this.updateChartMeta(chatId, threadId, extra?.__chartMeta);
           if (!extra?.__background) this.activateChart(chatId, threadId);
+          await this.cleanAfterPublish(
+            this.chats.get(this.key(chatId, threadId)),
+            'chart',
+          );
           return true;
         }
         throw this.failure('Telegram chart update failed', error);
@@ -445,6 +508,7 @@ export class BotPostsService {
             slot,
             !(__activeIndexOnly || __reuseExisting || __background),
           );
+          await this.cleanAfterPublish(row, slot);
           return result;
         } catch (error) {
           if (this.notModified(error)) {
@@ -463,6 +527,7 @@ export class BotPostsService {
               slot,
               !(__activeIndexOnly || __reuseExisting || __background),
             );
+            await this.cleanAfterPublish(row, slot);
             return { message_id: previous };
           }
           if (!this.uneditable(error))
@@ -512,21 +577,207 @@ export class BotPostsService {
         slot,
         !(__activeIndexOnly || __reuseExisting || __background),
       );
-      if (previous && previous !== result.message_id) {
-        try {
-          await this.operation(() =>
-            ctx.telegram.deleteMessage(chatId, previous),
-          );
-        } catch {
-          this.logger.warn('Previous bot post could not be deleted');
-        }
-      }
+      await this.cleanAfterPublish(row, slot, previous);
       return result;
     });
   }
 
   private key(chatId: number, threadId?: number): string {
     return `${chatId}:${threadId ?? ''}`;
+  }
+
+  private async cleanAfterPublish(
+    row: StoredChat,
+    slot: 'index' | 'chart',
+    previous?: number,
+  ): Promise<void> {
+    const current = row[slot]?.messageId;
+    if (previous && previous !== current)
+      this.rememberStalePost(row.chatId, previous);
+    if (slot === 'chart' && row.chart?.instrument) {
+      const instrument = row.chart.instrument;
+      for (const other of this.chats.values()) {
+        const old = other.chart?.instrument;
+        if (
+          other !== row &&
+          other.chatId === row.chatId &&
+          old &&
+          old.provider === instrument.provider &&
+          old.market === instrument.market &&
+          old.ticker === instrument.ticker
+        ) {
+          this.rememberStalePost(row.chatId, other.chart.messageId);
+          delete other.chart;
+        }
+      }
+    }
+    // Save the new ID and the removal queue before making another Telegram call.
+    this.checkpoint();
+    await this.flushStalePosts(row.chatId);
+  }
+
+  private isLivePost(chatId: number, messageId: number): boolean {
+    return [...this.chats.values()].some(
+      (row) =>
+        row.chatId === chatId &&
+        (row.chart?.messageId === messageId ||
+          row.index?.messageId === messageId),
+    );
+  }
+
+  private rememberStalePost(chatId: number, messageId: number): void {
+    if (!this.validId(messageId)) return;
+    if (!this.stalePosts.has(chatId) && this.stalePosts.size >= 1000)
+      this.stalePosts.delete(this.stalePosts.keys().next().value);
+    const rows = this.stalePosts.get(chatId) || [];
+    if (!rows.some((row) => row.messageId === messageId))
+      rows.push({ messageId, at: Date.now(), retryAt: 0 });
+    this.stalePosts.set(chatId, rows.slice(-20));
+  }
+
+  private async flushStalePosts(chatId: number): Promise<void> {
+    if (!this.telegram) return;
+    const rows = this.stalePosts.get(chatId);
+    if (!rows) return;
+    let attempted = 0;
+    for (const row of [...rows]) {
+      if (
+        this.isLivePost(chatId, row.messageId) ||
+        row.at < Date.now() - 48 * 60 * 60 * 1000
+      ) {
+        rows.splice(rows.indexOf(row), 1);
+        continue;
+      }
+      if (row.retryAt > Date.now() || attempted >= 10) continue;
+      attempted++;
+      try {
+        await this.operation(() =>
+          this.telegram.deleteMessage(chatId, row.messageId),
+        );
+        rows.splice(rows.indexOf(row), 1);
+      } catch (error) {
+        if (
+          error?.response?.error_code === 400 &&
+          /message to delete not found/i.test(error.response.description || '')
+        )
+          rows.splice(rows.indexOf(row), 1);
+        else {
+          row.retryAt =
+            Date.now() +
+            (error?.response?.error_code === 403 ? 30 * 60_000 : 60_000);
+          this.logger.warn(
+            `Superseded bot post could not be deleted (${this.safeTelegramError(
+              error,
+            )})`,
+          );
+        }
+      }
+    }
+    if (!rows.length) this.stalePosts.delete(chatId);
+  }
+
+  private checkpoint(): void {
+    if (!this.registry) return;
+    this.registry.write({
+      version: 1,
+      chats: [...this.chats.values()],
+      activeOrder: [...this.activeOrder.keys()],
+      stalePosts: [...this.stalePosts.entries()],
+      failedCommands: [...this.failedCommands.entries()],
+    });
+  }
+
+  private restore(value: any): void {
+    if (value === undefined) return;
+    const invalid = () => {
+      throw new Error('Invalid bot post registry');
+    };
+    if (
+      value?.version !== 1 ||
+      !Array.isArray(value.chats) ||
+      value.chats.length > 1000
+    )
+      invalid();
+    for (const row of value.chats) {
+      if (
+        !Number.isSafeInteger(row?.chatId) ||
+        !row.chatId ||
+        (row.threadId !== undefined && !this.validId(row.threadId)) ||
+        (row.index &&
+          (!this.validId(row.index.messageId) ||
+            !['crypto', 'moex'].includes(row.index.kind) ||
+            typeof row.index.paused !== 'boolean' ||
+            (row.index.lastText !== undefined &&
+              (typeof row.index.lastText !== 'string' ||
+                row.index.lastText.length > 4096)))) ||
+        (row.chart &&
+          (!this.validId(row.chart.messageId) ||
+            !this.validId(row.chart.revision) ||
+            typeof row.chart.paused !== 'boolean' ||
+            (row.chart.instrument &&
+              !this.validInstrument(row.chart.instrument)) ||
+            (row.chart.timeframe &&
+              !CHART_TIMEFRAMES.some(
+                (frame) => frame.key === row.chart.timeframe,
+              )))) ||
+        (row.latestBotMessageId !== undefined &&
+          !this.validId(row.latestBotMessageId)) ||
+        (row.latestDeletedCommandId !== undefined &&
+          !this.validId(row.latestDeletedCommandId))
+      )
+        invalid();
+      this.chats.set(this.key(row.chatId, row.threadId), {
+        chatId: row.chatId,
+        threadId: row.threadId,
+        ...(row.index ? { index: { ...row.index } } : {}),
+        ...(row.chart ? { chart: { ...row.chart } } : {}),
+        latestBotMessageId: row.latestBotMessageId,
+        latestDeletedCommandId: row.latestDeletedCommandId,
+      });
+    }
+    for (const [chatId, rows] of value.stalePosts || []) {
+      if (
+        !Number.isSafeInteger(chatId) ||
+        !chatId ||
+        !Array.isArray(rows) ||
+        rows.length > 20 ||
+        rows.some(
+          (row) =>
+            !this.validId(row?.messageId) ||
+            !Number.isFinite(row.at) ||
+            !Number.isFinite(row.retryAt),
+        )
+      )
+        invalid();
+      this.stalePosts.set(chatId, rows);
+    }
+    if (this.stalePosts.size > 1000) invalid();
+    for (const [chatId, commands] of value.failedCommands || []) {
+      if (
+        !Number.isSafeInteger(chatId) ||
+        !chatId ||
+        !Array.isArray(commands) ||
+        commands.length > 20 ||
+        commands.some(
+          (command) =>
+            !this.validId(command?.messageId) || !Number.isFinite(command.time),
+        )
+      )
+        invalid();
+      this.failedCommands.set(chatId, commands);
+    }
+    if (
+      this.failedCommands.size > 1000 ||
+      !Array.isArray(value.activeOrder) ||
+      value.activeOrder.length > 1000
+    )
+      invalid();
+    for (const chatId of value.activeOrder) {
+      if (!Number.isSafeInteger(chatId) || !chatId) invalid();
+      this.activityChanged(chatId, true);
+    }
+    for (const row of this.chats.values())
+      this.activityChanged(row.chatId, false);
   }
 
   private active(row: StoredChat): boolean {
@@ -793,6 +1044,10 @@ export class BotPostsService {
       if (this.chats.size >= 1000) {
         const oldestKey = this.chats.keys().next().value;
         const oldest = this.chats.get(oldestKey);
+        if (oldest?.chart)
+          this.rememberStalePost(oldest.chatId, oldest.chart.messageId);
+        if (oldest?.index)
+          this.rememberStalePost(oldest.chatId, oldest.index.messageId);
         this.chats.delete(oldestKey);
         if (oldest) this.activityChanged(oldest.chatId, false);
       }
@@ -804,7 +1059,13 @@ export class BotPostsService {
   private serial<T>(chatId: number, work: () => Promise<T>): Promise<T> {
     const pending = (this.queues.get(chatId) || Promise.resolve())
       .catch(() => undefined)
-      .then(work);
+      .then(async () => {
+        try {
+          return await work();
+        } finally {
+          this.checkpoint();
+        }
+      });
     this.queues.set(chatId, pending);
     void pending
       .finally(() => {

@@ -9,9 +9,13 @@ StartLimitBurst=10
 Type=simple
 User=twilingcrypts
 Group=twilingcrypts
+RuntimeDirectory=twilingcrypts-bot
+RuntimeDirectoryMode=0700
+RuntimeDirectoryPreserve=restart
 WorkingDirectory=/opt/twilingcrypts-bot/current
 Environment=NODE_ENV=production
 Environment=NODE_OPTIONS=--max-old-space-size=128
+Environment=POSTS_STATE_FILE=/run/twilingcrypts-bot/posts.json
 EnvironmentFile=/etc/twilingcrypts-bot/bot.env
 ExecStart=/usr/bin/node dist/src/main.js
 Restart=on-failure

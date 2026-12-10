@@ -155,4 +155,29 @@ describe('Instrument search and selection', () => {
     } as any);
     expect(charts.resolveExact).toHaveBeenCalledWith('tbank', 'share', 'VTBR');
   });
+
+  it('cleans up a clicked obsolete chart instead of starting another tracking', async () => {
+    const { charts, ctx, posts, service } = setup();
+    posts.current.mockReturnValue({ chart: { messageId: 10, revision: 1 } });
+    (posts as any).discardOldChart = jest.fn().mockResolvedValue(true);
+    const callback = {
+      ...ctx,
+      message: undefined,
+      callbackQuery: {
+        data: 'chart:tbank:share:VTBR:1h',
+        message: {
+          message_id: 4,
+          chat: ctx.chat,
+          from: { id: 9 },
+          photo: [{}],
+        },
+      },
+    };
+    await service.changeTimeframe(callback as any);
+    expect((posts as any).discardOldChart).toHaveBeenCalledWith(callback);
+    expect(charts.get).not.toHaveBeenCalled();
+    expect(ctx.answerCbQuery).toHaveBeenCalledWith(
+      expect.stringContaining('Старый график удалён'),
+    );
+  });
 });

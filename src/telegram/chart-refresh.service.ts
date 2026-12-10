@@ -25,6 +25,7 @@ export class ChartRefreshService implements OnModuleInit, OnModuleDestroy {
   ) {}
 
   onModuleInit() {
+    this.posts.bindTelegram?.(this.bot.telegram);
     this.timer = setInterval(() => {
       void this.refresh().catch(() =>
         this.logger.warn('Chart refresh unavailable'),
@@ -42,6 +43,7 @@ export class ChartRefreshService implements OnModuleInit, OnModuleDestroy {
     if (this.busy || this.stopped) return;
     this.busy = true;
     try {
+      await this.posts.cleanupStalePosts?.();
       for (const row of this.posts.listCharts()) {
         if (this.stopped) break;
         if (

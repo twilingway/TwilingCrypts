@@ -1,7 +1,13 @@
 import { BotPostsService } from './bot-posts.service';
+import { ConfigService } from '@nestjs/config';
+import * as fs from 'fs';
+import { RamPostState } from './ram-post-state';
 
 describe('BotPostsService', () => {
-  afterEach(() => jest.useRealTimers());
+  afterEach(() => {
+    jest.useRealTimers();
+    jest.restoreAllMocks();
+  });
   function context() {
     let id = 100;
     return {
@@ -376,7 +382,9 @@ describe('BotPostsService', () => {
 
   it('limits active chats, pauses both old slots, queues resume buttons and resumes with LRU eviction', async () => {
     jest.useFakeTimers();
-    const service = new BotPostsService({ get: () => '2' } as any);
+    const service = new BotPostsService(
+      new ConfigService({ AUTO_UPDATE_MAX_CHATS: '2' }),
+    );
     const first = context();
     const second = { ...first, chat: { id: -20 } };
     const third = { ...first, chat: { id: -30 } };
@@ -448,7 +456,9 @@ describe('BotPostsService', () => {
 
   it('counts all group threads as one active chat and keeps pause state if a queued UI edit fails', async () => {
     jest.useFakeTimers();
-    const service = new BotPostsService({ get: () => '1' } as any);
+    const service = new BotPostsService(
+      new ConfigService({ AUTO_UPDATE_MAX_CHATS: '1' }),
+    );
     const first = context();
     await service.text(first, 'thread three');
     const thread = service.photo(
@@ -479,7 +489,9 @@ describe('BotPostsService', () => {
 
   it('does not refresh user recency from background charts and never sends internal background flags', async () => {
     jest.useFakeTimers();
-    const service = new BotPostsService({ get: () => '2' } as any);
+    const service = new BotPostsService(
+      new ConfigService({ AUTO_UPDATE_MAX_CHATS: '2' }),
+    );
     const first = context();
     await service.photo(first, Buffer.from('first'));
     const second = service.text({ ...first, chat: { id: -20 } }, 'second');
@@ -508,12 +520,15 @@ describe('BotPostsService', () => {
     expect(new BotPostsService().stats().maxActiveChats).toBe(100);
     for (const invalid of ['0', '-1', '1001', '1.5', 'Infinity', 'invalid']) {
       expect(
-        new BotPostsService({ get: () => invalid } as any).stats()
-          .maxActiveChats,
+        new BotPostsService(
+          new ConfigService({ AUTO_UPDATE_MAX_CHATS: invalid }),
+        ).stats().maxActiveChats,
       ).toBe(100);
     }
     expect(
-      new BotPostsService({ get: () => '1000' } as any).stats().maxActiveChats,
+      new BotPostsService(
+        new ConfigService({ AUTO_UPDATE_MAX_CHATS: '1000' }),
+      ).stats().maxActiveChats,
     ).toBe(1000);
   });
 
@@ -666,5 +681,181 @@ describe('BotPostsService', () => {
     ).toEqual([102, 103, 102]);
     expect(getChatMember).toHaveBeenCalledTimes(1);
     expect(service.stats().missingDeletePermissionChats).toBe(0);
+  });
+
+  function registry() {
+    let value: any;
+    jest.spyOn(fs, 'statfsSync').mockReturnValue({ type: 0x01021994 } as any);
+    jest
+      .spyOn(RamPostState.prototype, 'read')
+      .mockImplementation(() => value && JSON.parse(JSON.stringify(value)));
+    jest
+      .spyOn(RamPostState.prototype, 'write')
+      .mockImplementation((snapshot) => {
+        value = JSON.parse(JSON.stringify(snapshot));
+      });
+    return new ConfigService({
+      POSTS_STATE_FILE: '/run/twilingcrypts-bot/posts.json',
+    });
+  }
+
+  const btc = {
+    provider: 'bybit',
+    market: 'spot',
+    ticker: 'BTCUSDT',
+    uid: 'spot:BTCUSDT',
+    name: 'Bitcoin',
+    currency: 'USDT',
+    minPriceIncrement: 0.01,
+  };
+
+  it('restores active post IDs from RAM after restart and edits the existing chart', async () => {
+    const config = registry();
+    const first = new BotPostsService(config);
+    const ctx = context();
+    await first.photo(ctx, Buffer.from('BTC'), {
+      __chartMeta: { instrument: btc, timeframe: '5m' },
+    });
+    const expected = first.current(-10, 3).chart;
+    const restarted = new BotPostsService(config);
+    expect(restarted.current(-10, 3).chart).toEqual(expected);
+    expect(restarted.stats()).toMatchObject({
+      activeCharts: 1,
+      restartSafePostRegistry: true,
+    });
+    await restarted.photo(ctx, Buffer.from('BTC new'), {
+      __chartMeta: { instrument: btc, timeframe: '1h' },
+    });
+    expect(ctx.telegram.sendPhoto).toHaveBeenCalledTimes(1);
+    expect(ctx.telegram.editMessageMedia).toHaveBeenCalledTimes(1);
+    expect(restarted.current(-10, 3).chart.messageId).toBe(expected.messageId);
+  });
+
+  it('remembers a failed old-post deletion across restart and retries it in the background', async () => {
+    jest.useFakeTimers();
+    const config = registry();
+    const first = new BotPostsService(config);
+    const ctx = context();
+    await first.photo(ctx, Buffer.from('BTC'));
+    ctx.message.message_id = 110;
+    ctx.telegram.sendPhoto.mockResolvedValueOnce({ message_id: 111 });
+    ctx.telegram.deleteMessage.mockRejectedValueOnce(
+      new Error('temporary network failure'),
+    );
+    const replacement = first.photo(ctx, Buffer.from('BTC latest'));
+    await jest.advanceTimersByTimeAsync(280);
+    await replacement;
+    expect(first.stats().pendingPostDeletes).toBe(1);
+    const restarted = new BotPostsService(config);
+    restarted.bindTelegram(ctx.telegram);
+    expect(restarted.stats().pendingPostDeletes).toBe(1);
+    await jest.advanceTimersByTimeAsync(60_000);
+    await restarted.cleanupStalePosts();
+    expect(
+      ctx.telegram.deleteMessage.mock.calls.map((call) => call[1]),
+    ).toEqual([101, 101]);
+    expect(restarted.stats().pendingPostDeletes).toBe(0);
+    expect(restarted.current(-10, 3).chart.messageId).toBe(111);
+  });
+
+  it('keeps only one chart of an instrument across topics in the same chat and preserves the index', async () => {
+    const service = new BotPostsService();
+    const ctx = context();
+    await service.text(ctx, 'index');
+    await service.photo(ctx, Buffer.from('BTC 5m'), {
+      __chartMeta: { instrument: btc, timeframe: '5m' },
+    });
+    const old = service.current(-10, 3).chart;
+    const next = { ...ctx, message: { message_id: 110, message_thread_id: 4 } };
+    await service.photo(next, Buffer.from('BTC 1h'), {
+      __chartMeta: { instrument: btc, timeframe: '1h' },
+    });
+    expect(service.listCharts()).toHaveLength(1);
+    expect(service.current(-10, 3).chart).toBeUndefined();
+    expect(service.current(-10, 3).index.messageId).toBe(101);
+    expect(ctx.telegram.deleteMessage).toHaveBeenCalledWith(-10, old.messageId);
+    expect(ctx.telegram.deleteMessage).not.toHaveBeenCalledWith(-10, 101);
+    expect(
+      await service.updateChart(
+        ctx,
+        Buffer.from('stale BTC'),
+        {},
+        old,
+        () => true,
+      ),
+    ).toBe(false);
+  });
+
+  it('keeps different instruments in separate topics and the same instrument in different chats independent', async () => {
+    const service = new BotPostsService();
+    const ctx = context();
+    await service.photo(ctx, Buffer.from('BTC'), {
+      __chartMeta: { instrument: btc, timeframe: '5m' },
+    });
+    await service.photo(
+      { ...ctx, message: { message_id: 110, message_thread_id: 4 } },
+      Buffer.from('ETH'),
+      {
+        __chartMeta: {
+          instrument: { ...btc, uid: 'ETH', ticker: 'ETHUSDT' },
+          timeframe: '1h',
+        },
+      },
+    );
+    await service.photo(
+      { ...ctx, chat: { id: -20 } },
+      Buffer.from('BTC other chat'),
+      { __chartMeta: { instrument: btc, timeframe: '1h' } },
+    );
+    expect(service.listCharts()).toHaveLength(3);
+    expect(ctx.telegram.deleteMessage).not.toHaveBeenCalled();
+  });
+
+  it('removes a clicked obsolete chart without touching any current post', async () => {
+    const service = new BotPostsService();
+    const ctx = context();
+    await service.photo(ctx, Buffer.from('latest'));
+    const callback = {
+      ...ctx,
+      callbackQuery: { message: { message_id: 99, chat: ctx.chat } },
+    };
+    expect(await service.discardOldChart(callback)).toBe(true);
+    expect(ctx.telegram.deleteMessage).toHaveBeenCalledWith(-10, 99);
+    callback.callbackQuery.message.message_id = 101;
+    expect(await service.discardOldChart(callback)).toBe(false);
+    expect(ctx.telegram.deleteMessage).toHaveBeenCalledTimes(1);
+  });
+
+  it('does not drop the earlier chart when publishing its replacement fails', async () => {
+    const service = new BotPostsService();
+    const ctx = context();
+    await service.photo(ctx, Buffer.from('BTC'), {
+      __chartMeta: { instrument: btc, timeframe: '5m' },
+    });
+    ctx.telegram.sendPhoto.mockRejectedValueOnce(new Error('offline'));
+    await expect(
+      service.photo(
+        { ...ctx, message: { message_id: 110, message_thread_id: 4 } },
+        Buffer.from('new'),
+        { __chartMeta: { instrument: btc, timeframe: '1h' } },
+      ),
+    ).rejects.toThrow('send failed');
+    expect(service.listCharts()).toHaveLength(1);
+    expect(service.current(-10, 3).chart.messageId).toBe(101);
+    expect(ctx.telegram.deleteMessage).not.toHaveBeenCalled();
+  });
+
+  it('rejects invalid saved message identities instead of silently starting with an empty registry', () => {
+    const config = registry();
+    (RamPostState.prototype.read as jest.Mock).mockReturnValue({
+      version: 1,
+      chats: [
+        { chatId: -10, chart: { messageId: -1, revision: 1, paused: false } },
+      ],
+      activeOrder: [],
+    });
+    expect(() => new BotPostsService(config)).toThrow(
+      'Invalid bot post registry',
+    );
   });
 });

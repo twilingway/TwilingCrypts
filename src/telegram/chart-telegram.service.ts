@@ -245,14 +245,22 @@ export class ChartTelegramService {
     if (
       !this.posts.current(chatId, threadId)?.chart &&
       'photo' in query.message &&
-      query.message.from?.id === ctx.botInfo?.id
+      (query.message.from?.id === ctx.botInfo?.id ||
+        query.message.chat.type === 'channel')
     ) {
       await this.posts.adoptChart(chatId, query.message.message_id, threadId);
     }
     const current = this.posts.current(chatId, threadId);
     if (current?.chart?.messageId !== query.message.message_id) {
+      const removed =
+        'photo' in query.message &&
+        (query.message.from?.id === ctx.botInfo?.id ||
+          query.message.chat.type === 'channel') &&
+        (await this.posts.discardOldChart(ctx));
       await ctx.answerCbQuery(
-        'Этот график уже заменён. Запросите инструмент снова.',
+        removed
+          ? 'Старый график удалён. Используйте последний график.'
+          : 'Этот график уже заменён. Запросите инструмент снова.',
       );
       return;
     }
