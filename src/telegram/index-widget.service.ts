@@ -248,7 +248,7 @@ export class IndexWidgetService implements OnModuleInit, OnModuleDestroy {
 
   private async fetchText(): Promise<string> {
     const coins = this.tasks.currencyCoinmarketcap.slice(0, 10);
-    const rows: string[] = [];
+    const rows: string[][] = [];
     for (const coin of coins) {
       const symbol = String(coin.symbol)
         .replace(/[^a-zA-Z0-9._-]/g, '')
@@ -277,16 +277,22 @@ export class IndexWidgetService implements OnModuleInit, OnModuleDestroy {
       const change = Number.isFinite(rawChange)
         ? `${rawChange > 0 ? '+' : ''}${rawChange.toFixed(2)}%`
         : '—';
-      rows.push(
-        `<code>${symbol.padEnd(5)}$${price.padEnd(10)}${change.padStart(
-          7,
-        )}</code>`,
-      );
+      rows.push([symbol, `$${price}`, change]);
     }
-    return [
-      '<b>Coin    Price        24h%</b>',
-      ...(rows.length ? rows : ['Данные пока недоступны.']),
-    ].join('\n');
+    if (!rows.length) return 'Данные пока недоступны.';
+    const coinWidth = Math.max(4, ...rows.map((row) => row[0].length)) + 1;
+    const priceWidth = Math.max(5, ...rows.map((row) => row[1].length)) + 1;
+    const changeWidth = Math.max(4, ...rows.map((row) => row[2].length));
+    return [['Coin', 'Price', '24h%'], ...rows]
+      .map(
+        (row) =>
+          `<code>${this.escapeHtml(
+            row[0].padEnd(coinWidth) +
+              row[1].padEnd(priceWidth) +
+              row[2].padStart(changeWidth),
+          )}</code>`,
+      )
+      .join('\n');
   }
 
   private formatPrice(price: number): string {

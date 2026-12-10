@@ -119,10 +119,14 @@ describe('IndexWidgetService', () => {
     const { service, posts, bybit, ctx } = setup();
     await service.show(ctx);
     const text = posts.text.mock.calls[0][1];
-    expect(text).toMatch(/^<b>Coin    Price        24h%<\/b>\n/);
+    expect(text).toMatch(/^<code>Coin +Price +24h%<\/code>\n/);
+    const columns = text
+      .split('\n')
+      .map((line) => /<code>(.*?)<\/code>/.exec(line)[1]);
+    expect(new Set(columns.map((line) => line.indexOf('%'))).size).toBe(1);
     expect(text).toMatch(/<code>BTC +\$123\.45 +\+2\.50%<\/code>/);
     expect(text).toMatch(/<code>USDT +\$1\.00 +0\.00%<\/code>/);
-    expect(text).toMatch(/<code>MISSING\$100\.00 +\+2\.00%<\/code>/);
+    expect(text).toMatch(/<code>MISSING +\$100\.00 +\+2\.00%<\/code>/);
     expect(text).not.toMatch(/Bybit|CoinMarketCap|UTC|INDEX|Рейтинг/);
     expect(posts.text.mock.calls[0][2].parse_mode).toBe('HTML');
     expect(text).not.toContain('999');
@@ -296,7 +300,7 @@ describe('IndexWidgetService', () => {
     await service.show(ctx);
     expect(posts.text).toHaveBeenLastCalledWith(
       ctx,
-      expect.stringContaining('<b>Coin    Price        24h%</b>'),
+      expect.stringMatching(/^<code>Coin +Price +24h%<\/code>/),
       expect.objectContaining({ __indexKind: 'crypto' }),
     );
     expect(posts.removeCommand).toHaveBeenCalledTimes(2);
@@ -313,7 +317,7 @@ describe('IndexWidgetService', () => {
       tasks.currencyCoinmarketcap[2].quote.USD.price = 101;
       await (service as any).refresh();
       expect(posts.text).toHaveBeenCalledTimes(2);
-      expect(posts.text.mock.calls[1][1]).toContain('MISSING$101.00');
+      expect(posts.text.mock.calls[1][1]).toMatch(/MISSING +\$101\.00/);
     } finally {
       jest.useRealTimers();
     }
@@ -361,8 +365,8 @@ describe('IndexWidgetService', () => {
     rejectOlder(new Error('older MOEX request failed'));
     await expect(older).resolves.toBeUndefined();
     expect(posts.text).toHaveBeenCalledTimes(1);
-    expect(posts.text.mock.calls[0][1]).toContain(
-      '<b>Coin    Price        24h%</b>',
+    expect(posts.text.mock.calls[0][1]).toMatch(
+      /^<code>Coin +Price +24h%<\/code>/,
     );
     expect(posts.removeCommand).toHaveBeenCalledTimes(2);
   });
