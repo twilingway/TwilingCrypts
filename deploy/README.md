@@ -13,6 +13,50 @@
 | Активная сборка | /opt/twilingcrypts-bot/current |
 | Секреты (root, 0600) | /etc/twilingcrypts-bot/bot.env |
 
+## Контроль зависаний с r17
+
+Таймер `twilingcrypts-watchdog.timer` раз в 15 секунд запускает отдельную
+службу, которая проверяет `http://127.0.0.1:3030/api/health`. В `updates`
+поля `telegramQueueIdleMs`, `telegramRetryAfterMs` и `telegramQueueStalled`
+показывают время без прогресса непустой очереди, оставшуюся паузу Telegram и
+признак зависания. Через 60 секунд без прогресса статус становится `degraded`.
+Пустая очередь и ожидание по HTTP 429 считаются нормой.
+
+После повторного подтверждения зависания или минуты недоступности локального
+HTTP служба перепроверяет тот же запущенный экземпляр и запрашивает
+`systemctl try-restart twilingcrypts-bot.service`. Остановленного вручную бота
+она не запускает. Между попытками проходит минимум 3 минуты, допускается до
+двух попыток за 15 минут. Штатный `Restart=on-failure` действует отдельно.
+Служба сообщает о запросе перезапуска, ошибке или исчерпании лимита только в
+личный чат `TELEGRAM_ADMIN_USER_ID` напрямую через Telegram. Если отправка
+не удалась, предусмотрено до шести попыток вместе с первой. Состояние хранится
+в `/run/twilingcrypts-watchdog/state.json` до перезагрузки VDS.
+
+Запросы к Telegram прерываются через 15 секунд, отправка и смена графика
+через 30 секунд. Бот делает до трёх попыток удаления устаревшего поста или
+команды, сохраняя счётчики в RAM. Повторы для постов идут через 1 и 5 минут,
+при 403 через 30 минут. Удаление прежних команд повторяется после успешного
+удаления следующей команды.
+
+Для установки из каталога deploy после обновления бота и проверки владельца
+используются команды
+
+```sh
+python3 -B test_bot_watchdog.py
+install -D -m 0644 bot_watchdog.py /usr/local/lib/twilingcrypts-bot/bot_watchdog.py
+install -m 0644 twilingcrypts-watchdog.service twilingcrypts-watchdog.timer /etc/systemd/system/
+systemctl daemon-reload
+systemctl start twilingcrypts-watchdog.service
+systemctl enable --now twilingcrypts-watchdog.timer
+systemctl list-timers twilingcrypts-watchdog.timer
+journalctl -u twilingcrypts-watchdog.service -n 20 --no-pager
+```
+
+Для отключения контроля перед откатом выполните
+`systemctl disable --now twilingcrypts-watchdog.timer`. Сам бот продолжит работать.
+
+## Подключение Telegram и источников котировок
+
 Telegram обращается к webhook по HTTPS и передаёт секретный заголовок. Регистрация
 webhook ожидается при запуске; очередь обновлений не удаляется. TELEGRAM_WEBHOOK_IP
 фиксирует новый IP VDS, чтобы Telegram сразу перестал использовать старый DNS-кеш.

@@ -15,14 +15,15 @@ export class AppController {
 
   @Get('health')
   getHealth() {
+    const updates = this.posts.stats();
     return {
-      status: 'ok',
+      status: updates.telegramQueueStalled ? 'degraded' : 'ok',
       feeds: {
         coinmarketcap: this.tasksService.currencyCoinmarketcap.length,
       },
       cryptoProvider: 'Bybit',
       charts: this.charts.stats(),
-      updates: this.posts.stats(),
+      updates,
     };
   }
 

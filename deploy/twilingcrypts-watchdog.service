@@ -1,0 +1,21 @@
+[Unit]
+Description=Check TwilingCrypts queue and local HTTP progress
+After=twilingcrypts-bot.service
+
+[Service]
+Type=oneshot
+EnvironmentFile=/etc/twilingcrypts-bot/bot.env
+ExecStart=/usr/bin/python3 -I -B /usr/local/lib/twilingcrypts-bot/bot_watchdog.py
+RuntimeDirectory=twilingcrypts-watchdog
+RuntimeDirectoryMode=0700
+RuntimeDirectoryPreserve=yes
+TimeoutStartSec=40s
+UMask=0077
+NoNewPrivileges=true
+CapabilityBoundingSet=
+PrivateTmp=true
+PrivateDevices=true
+ProtectSystem=strict
+ProtectHome=true
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+MemoryMax=64M

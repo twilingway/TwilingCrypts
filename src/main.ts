@@ -6,11 +6,13 @@ import { Logger } from '@nestjs/common';
 import { Telegraf } from 'telegraf';
 import { BOT_COMMANDS } from './telegram/telegram.service';
 import { AdminStatsService } from './telegram/admin-stats.service';
+import { installTelegramTimeout } from './telegram/telegram-timeout';
 
 async function bootstrap() {
   const app = await NestFactory.create(AppModule);
   const config = app.get(ConfigService);
   const bot = app.get<Telegraf>(getBotToken());
+  installTelegramTimeout(bot.telegram);
   bot.catch((error) => {
     const code = (error as { response?: { error_code?: number } })?.response
       ?.error_code;

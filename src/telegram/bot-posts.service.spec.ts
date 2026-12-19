@@ -196,6 +196,57 @@ describe('BotPostsService', () => {
     expect(ctx.telegram.editMessageMedia).not.toHaveBeenCalled();
   });
 
+  it('flags only a stalled queue and clears it when work resumes', async () => {
+    jest.useFakeTimers();
+    const service = new BotPostsService();
+    const ctx = context();
+    let finish: () => void;
+    ctx.telegram.sendMessage.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          finish = () => resolve({ message_id: 1 });
+        }),
+    );
+    await jest.advanceTimersByTimeAsync(120_000);
+    expect(service.stats().telegramQueueStalled).toBe(false);
+    const hung = service.text(ctx, 'first');
+    await jest.advanceTimersByTimeAsync(59_999);
+    expect(service.stats().telegramQueueStalled).toBe(false);
+    const next = service.text({ ...ctx, chat: { id: -11 } }, 'next');
+    await jest.advanceTimersByTimeAsync(1);
+    expect(service.stats()).toMatchObject({
+      queuedTelegramOperations: 2,
+      telegramQueueStalled: true,
+      telegramQueueIdleMs: 60_000,
+    });
+    finish();
+    await Promise.all([hung, next]);
+    expect(service.stats()).toMatchObject({
+      queuedTelegramOperations: 0,
+      telegramQueueStalled: false,
+      telegramQueueIdleMs: 0,
+    });
+  });
+
+  it('excludes Telegram flood control from stall time', async () => {
+    jest.useFakeTimers();
+    const service = new BotPostsService();
+    const ctx = context();
+    ctx.telegram.sendPhoto.mockRejectedValueOnce({
+      response: { error_code: 429, parameters: { retry_after: 120 } },
+    });
+    const sent = service.photo(ctx, Buffer.from('chart'));
+    await jest.advanceTimersByTimeAsync(90_000);
+    expect(service.stats()).toMatchObject({
+      telegramQueueStalled: false,
+      telegramRetryAfterMs: 30_000,
+      telegramQueueIdleMs: 0,
+    });
+    await jest.advanceTimersByTimeAsync(30_000);
+    await sent;
+    expect(service.stats().telegramRetryAfterMs).toBe(0);
+  });
+
   it('honors Telegram retry_after globally and retries only once', async () => {
     jest.useFakeTimers();
     const service = new BotPostsService();
@@ -756,6 +807,53 @@ describe('BotPostsService', () => {
     ).toEqual([101, 101]);
     expect(restarted.stats().pendingPostDeletes).toBe(0);
     expect(restarted.current(-10, 3).chart.messageId).toBe(111);
+  });
+
+  it('caps obsolete post deletion at three calls across restarts without claiming success', async () => {
+    jest.useFakeTimers();
+    const config = registry();
+    const first = new BotPostsService(config);
+    const ctx = context();
+    ctx.telegram.deleteMessage.mockRejectedValue({
+      response: { error_code: 429, parameters: { retry_after: 1 } },
+    });
+    const callback = {
+      ...ctx,
+      callbackQuery: { message: { chat: ctx.chat, message_id: 99 } },
+    };
+    expect(await first.discardOldChart(callback)).toBe(false);
+    await jest.advanceTimersByTimeAsync(60_000);
+    await first.cleanupStalePosts();
+    const second = new BotPostsService(config);
+    second.bindTelegram(ctx.telegram);
+    await jest.advanceTimersByTimeAsync(299_999);
+    await second.cleanupStalePosts();
+    expect(ctx.telegram.deleteMessage).toHaveBeenCalledTimes(2);
+    await jest.advanceTimersByTimeAsync(1);
+    expect(await second.discardOldChart(callback)).toBe(false);
+    await jest.advanceTimersByTimeAsync(3600_000);
+    await second.cleanupStalePosts();
+    expect(ctx.telegram.deleteMessage).toHaveBeenCalledTimes(3);
+    expect(second.stats().pendingPostDeletes).toBe(0);
+  });
+
+  it('bounds old command retries even when newer commands keep succeeding', async () => {
+    jest.useFakeTimers();
+    const config = registry();
+    const ctx = context();
+    ctx.telegram.deleteMessage.mockImplementation(async (_, id) => {
+      if (id === 102) throw new Error('denied');
+      return true;
+    });
+    for (let id = 102; id < 108; id++) {
+      ctx.message.message_id = id;
+      const task = new BotPostsService(config).removeCommand(ctx);
+      await jest.advanceTimersByTimeAsync(500);
+      await task;
+    }
+    expect(
+      ctx.telegram.deleteMessage.mock.calls.filter((call) => call[1] === 102),
+    ).toHaveLength(3);
   });
 
   it('retries a due deletion after a chart edit without blocking other chats', async () => {

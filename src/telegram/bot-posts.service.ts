@@ -39,7 +39,11 @@ interface StalePost {
   messageId: number;
   at: number;
   retryAt: number;
+  failures?: number;
 }
+
+const DELETE_ATTEMPTS = 3;
+const STALL_MS = 60_000;
 
 @Injectable()
 export class BotPostsService {
@@ -51,6 +55,8 @@ export class BotPostsService {
   private readonly activeOrder = new Map<number, true>();
   private readonly maxActiveChats: number;
   private queuedTelegramOperations = 0;
+  private progressAt = 0;
+  private rateLimitedUntil = 0;
   private telegram?: any;
   private readonly registry?: RamPostState;
   private readonly stalePosts = new Map<number, StalePost[]>();
@@ -58,7 +64,7 @@ export class BotPostsService {
   private readonly missingDeletePermission = new Set<number>();
   private readonly failedCommands = new Map<
     number,
-    Array<{ messageId: number; time: number }>
+    Array<{ messageId: number; time: number; failures?: number }>
   >();
 
   constructor(@Optional() config?: ConfigService) {
@@ -85,11 +91,21 @@ export class BotPostsService {
     maxTrackedChats: 1000;
     maxActiveChats: number;
     queuedTelegramOperations: number;
+    telegramQueueIdleMs: number;
+    telegramRetryAfterMs: number;
+    telegramQueueStalled: boolean;
     missingDeletePermissionChats: number;
     restartSafePostRegistry: boolean;
     pendingPostDeletes: number;
   } {
     const rows = [...this.chats.values()];
+    const now = performance.now();
+    const idle = this.queuedTelegramOperations
+      ? Math.max(
+          0,
+          Math.floor(now - Math.max(this.progressAt, this.rateLimitedUntil)),
+        )
+      : 0;
     return {
       trackedChats: new Set(rows.map((row) => row.chatId)).size,
       activeChats: new Set(
@@ -101,6 +117,9 @@ export class BotPostsService {
       maxTrackedChats: 1000,
       maxActiveChats: this.maxActiveChats,
       queuedTelegramOperations: this.queuedTelegramOperations,
+      telegramQueueIdleMs: idle,
+      telegramRetryAfterMs: Math.max(0, Math.ceil(this.rateLimitedUntil - now)),
+      telegramQueueStalled: idle >= STALL_MS,
       missingDeletePermissionChats: this.missingDeletePermission.size,
       restartSafePostRegistry: Boolean(this.registry),
       pendingPostDeletes: [...this.stalePosts.values()].reduce(
@@ -320,10 +339,7 @@ export class BotPostsService {
       if (this.isLivePost(chatId, message.message_id)) return false;
       this.rememberStalePost(chatId, message.message_id);
       this.checkpoint();
-      await this.flushStalePosts(chatId);
-      return !this.stalePosts
-        .get(chatId)
-        ?.some((post) => post.messageId === message.message_id);
+      return this.flushStalePosts(chatId, message.message_id);
     });
   }
 
@@ -335,9 +351,7 @@ export class BotPostsService {
     if (!Number.isSafeInteger(chatId) || !this.validId(messageId)) return false;
     return this.serial(chatId, async () => {
       try {
-        await this.operation(() =>
-          ctx.telegram.deleteMessage(chatId, messageId),
-        );
+        await this.deleteMessage(ctx.telegram, chatId, messageId);
         this.row(chatId, threadId).latestDeletedCommandId = messageId;
         this.missingDeletePermission.delete(chatId);
         const failed = this.failedCommands.get(chatId) || [];
@@ -349,11 +363,14 @@ export class BotPostsService {
           )
             continue;
           try {
-            await this.operation(() =>
-              ctx.telegram.deleteMessage(chatId, command.messageId),
-            );
+            await this.deleteMessage(ctx.telegram, chatId, command.messageId);
           } catch (error) {
-            this.rememberFailedCommand(chatId, command.messageId, command.time);
+            this.rememberFailedCommand(
+              chatId,
+              command.messageId,
+              command.time,
+              (command.failures ?? 1) + 1,
+            );
             this.logger.warn(
               `Previous command could not be deleted (${this.safeTelegramError(
                 error,
@@ -681,10 +698,14 @@ export class BotPostsService {
     this.stalePosts.set(chatId, rows.slice(-20));
   }
 
-  private async flushStalePosts(chatId: number): Promise<void> {
-    if (!this.telegram) return;
+  private async flushStalePosts(
+    chatId: number,
+    requestedId?: number,
+  ): Promise<boolean> {
+    if (!this.telegram) return false;
     const rows = this.stalePosts.get(chatId);
-    if (!rows) return;
+    if (!rows) return false;
+    let removed = false;
     let attempted = 0;
     for (const row of [...rows]) {
       if (
@@ -697,20 +718,23 @@ export class BotPostsService {
       if (row.retryAt > Date.now() || attempted >= 10) continue;
       attempted++;
       try {
-        await this.operation(() =>
-          this.telegram.deleteMessage(chatId, row.messageId),
-        );
+        await this.deleteMessage(this.telegram, chatId, row.messageId);
+        if (row.messageId === requestedId) removed = true;
         rows.splice(rows.indexOf(row), 1);
       } catch (error) {
-        if (
-          error?.response?.error_code === 400 &&
-          /message to delete not found/i.test(error.response.description || '')
-        )
+        row.failures = (row.failures ?? 0) + 1;
+        if (row.failures >= DELETE_ATTEMPTS) {
           rows.splice(rows.indexOf(row), 1);
-        else {
+          this.logger.warn('Stopped retrying obsolete post deletion');
+        } else {
           row.retryAt =
             Date.now() +
-            (error?.response?.error_code === 403 ? 30 * 60_000 : 60_000);
+            (error?.response?.error_code === 403
+              ? 30
+              : row.failures === 1
+              ? 1
+              : 5) *
+              60_000;
           this.logger.warn(
             `Superseded bot post could not be deleted (${this.safeTelegramError(
               error,
@@ -720,6 +744,7 @@ export class BotPostsService {
       }
     }
     if (!rows.length) this.stalePosts.delete(chatId);
+    return removed;
   }
 
   private checkpoint(): void {
@@ -791,7 +816,8 @@ export class BotPostsService {
           (row) =>
             !this.validId(row?.messageId) ||
             !Number.isFinite(row.at) ||
-            !Number.isFinite(row.retryAt),
+            !Number.isFinite(row.retryAt) ||
+            !this.validFailures(row.failures),
         )
       )
         invalid();
@@ -806,7 +832,9 @@ export class BotPostsService {
         commands.length > 20 ||
         commands.some(
           (command) =>
-            !this.validId(command?.messageId) || !Number.isFinite(command.time),
+            !this.validId(command?.messageId) ||
+            !Number.isFinite(command.time) ||
+            !this.validFailures(command.failures),
         )
       )
         invalid();
@@ -1062,18 +1090,53 @@ export class BotPostsService {
     chatId: number,
     messageId: number,
     time: number,
+    failures = 1,
   ): void {
     if (!this.failedCommands.has(chatId) && this.failedCommands.size >= 1000)
       this.failedCommands.delete(this.failedCommands.keys().next().value);
-    const commands = (this.failedCommands.get(chatId) || []).filter(
+    const previous = this.failedCommands.get(chatId) || [];
+    const existing = previous.find(
+      (command) => command.messageId === messageId,
+    );
+    if (existing) failures = (existing.failures ?? 1) + 1;
+    const commands = previous.filter(
       (command) =>
         command.messageId !== messageId &&
         command.time >= Date.now() - 48 * 60 * 60 * 1000,
     );
-    if (time >= Date.now() - 48 * 60 * 60 * 1000)
-      commands.push({ messageId, time });
+    if (failures < DELETE_ATTEMPTS && time >= Date.now() - 48 * 60 * 60 * 1000)
+      commands.push({ messageId, time, failures });
     if (commands.length) this.failedCommands.set(chatId, commands.slice(-20));
     else this.failedCommands.delete(chatId);
+  }
+
+  private validFailures(value?: number): boolean {
+    return (
+      value === undefined ||
+      (Number.isInteger(value) && value >= 0 && value < DELETE_ATTEMPTS)
+    );
+  }
+
+  private async deleteMessage(
+    telegram: any,
+    chatId: number,
+    messageId: number,
+  ): Promise<void> {
+    try {
+      // Deletions have their own bounded retries, including rate limits.
+      await this.operation(
+        // The shared client sees Telegram errors even when the webhook is open.
+        () => (this.telegram ?? telegram).deleteMessage(chatId, messageId),
+        false,
+      );
+    } catch (error) {
+      if (
+        error?.response?.error_code === 400 &&
+        /message to delete not found/i.test(error.response.description || '')
+      )
+        return;
+      throw error;
+    }
   }
 
   private validId(value: unknown): value is number {
@@ -1121,7 +1184,11 @@ export class BotPostsService {
     return pending;
   }
 
-  private operation<T>(work: () => Promise<T>): Promise<T> {
+  private operation<T>(
+    work: () => Promise<T>,
+    retryRateLimit = true,
+  ): Promise<T> {
+    if (!this.queuedTelegramOperations) this.progressAt = performance.now();
     this.queuedTelegramOperations++;
     const pending = this.telegramQueue
       .catch(() => undefined)
@@ -1130,6 +1197,7 @@ export class BotPostsService {
           const wait = this.nextTelegramAt - Date.now();
           if (wait > 0) await new Promise((done) => setTimeout(done, wait));
           this.nextTelegramAt = Date.now() + 140;
+          this.progressAt = performance.now();
           try {
             return await work();
           } catch (error) {
@@ -1143,12 +1211,14 @@ export class BotPostsService {
               this.nextTelegramAt,
               Date.now() + delay,
             );
-            if (attempt >= 1) throw error;
+            this.rateLimitedUntil = performance.now() + delay;
+            if (!retryRateLimit || attempt >= 1) throw error;
           }
         }
       });
     const tracked = pending.finally(() => {
       this.queuedTelegramOperations--;
+      this.progressAt = performance.now();
     });
     this.telegramQueue = tracked;
     return tracked;
