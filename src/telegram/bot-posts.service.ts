@@ -418,7 +418,7 @@ export class BotPostsService {
       };
       if (!current()) return false;
       try {
-        return await this.operation(async () => {
+        const edited = await this.operation(async () => {
           if (!current()) return false;
           const { reply_markup, __chartMeta, __background, ...mediaOptions } =
             extra || {};
@@ -439,26 +439,22 @@ export class BotPostsService {
               ),
             },
           );
-          this.updateChartMeta(chatId, threadId, __chartMeta);
-          if (!__background) this.activateChart(chatId, threadId);
-          await this.cleanAfterPublish(
-            this.chats.get(this.key(chatId, threadId)),
-            'chart',
-          );
           return true;
         });
+        if (!edited) return false;
       } catch (error) {
-        if (this.notModified(error)) {
-          this.updateChartMeta(chatId, threadId, extra?.__chartMeta);
-          if (!extra?.__background) this.activateChart(chatId, threadId);
-          await this.cleanAfterPublish(
-            this.chats.get(this.key(chatId, threadId)),
-            'chart',
-          );
-          return true;
-        }
-        throw this.failure('Telegram chart update failed', error);
+        if (!this.notModified(error))
+          throw this.failure('Telegram chart update failed', error);
       }
+      this.updateChartMeta(chatId, threadId, extra?.__chartMeta);
+      if (!extra?.__background) this.activateChart(chatId, threadId);
+      // Cleanup can enqueue deletes. Release the global Telegram queue first,
+      // while keeping the per-chat lock until cleanup finishes.
+      await this.cleanAfterPublish(
+        this.chats.get(this.key(chatId, threadId)),
+        'chart',
+      );
+      return true;
     });
   }
 

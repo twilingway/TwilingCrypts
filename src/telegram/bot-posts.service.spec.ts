@@ -758,6 +758,46 @@ describe('BotPostsService', () => {
     expect(restarted.current(-10, 3).chart.messageId).toBe(111);
   });
 
+  it('retries a due deletion after a chart edit without blocking other chats', async () => {
+    jest.useFakeTimers();
+    const service = new BotPostsService();
+    const ctx = context();
+    await service.photo(ctx, Buffer.from('old'));
+    ctx.message.message_id = 110;
+    ctx.telegram.deleteMessage.mockRejectedValueOnce({
+      response: { error_code: 400, description: "message can't be deleted" },
+    });
+    const replacement = service.photo(ctx, Buffer.from('current'));
+    await jest.advanceTimersByTimeAsync(280);
+    await replacement;
+    expect(service.stats().pendingPostDeletes).toBe(1);
+
+    await jest.advanceTimersByTimeAsync(60_000);
+    const chart = service.current(-10, 3).chart;
+    const edit = service.updateChart(
+      ctx,
+      Buffer.from('new frame'),
+      {},
+      chart,
+      () => true,
+    );
+    await jest.advanceTimersByTimeAsync(0);
+    const other = service.text({ ...ctx, chat: { id: -20 } }, 'index');
+    await jest.advanceTimersByTimeAsync(280);
+    expect(service.stats()).toMatchObject({
+      queuedTelegramOperations: 0,
+      pendingPostDeletes: 0,
+    });
+    expect(await edit).toBe(true);
+    await other;
+    expect(ctx.telegram.deleteMessage.mock.calls).toEqual([
+      [-10, 101],
+      [-10, 101],
+    ]);
+    expect(service.current(-10, 3).chart.messageId).toBe(chart.messageId);
+    expect(service.current(-20, 3).index).toBeDefined();
+  });
+
   it('keeps only one chart of an instrument across topics in the same chat and preserves the index', async () => {
     const service = new BotPostsService();
     const ctx = context();
